@@ -148,3 +148,28 @@ See docs/BILLING.md for the full Razorpay test-mode runbook.
 | Method | Path | Permission | Description |
 |---|---|---|---|
 | GET | `/api/notifications` | ticket:read | Record of emails sent/skipped for the organisation |
+
+## Organisation analytics preferences
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| PATCH | `/api/organisation/settings` | org:settings | Accepts `analyticsOptIn` (boolean) — consent for anonymised industry benchmarking; timestamps recorded server-side |
+| POST | `/api/organisation/analytics/withdraw` | org:settings | Withdraw consent; organisation excluded from all future aggregates immediately |
+
+## Rebench Intelligence (private — dedicated admin auth, not tenant sessions)
+
+Base: `/api/intelligence`. Cookie: `rebench_intel_session` (8 h full sessions; 5 min MFA-pending).
+Data endpoints require password changed **and** TOTP enrolled. See docs/INTELLIGENCE.md.
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| POST | `/login` | – (rate-limited + lockout) | `{email,password}` → full session, or `{requiresMfa, preAuthToken}` |
+| POST | `/mfa/verify` | pre-auth token | `{preAuthToken, code}` → full session |
+| POST | `/logout` | intelligence | Destroy session |
+| GET | `/me` | intelligence | Admin flags (`mustChangePassword`, `mfaEnabled`, `ready`) |
+| POST | `/change-password` | intelligence | `{currentPassword, newPassword}` (≥12 chars); revokes other sessions |
+| POST | `/mfa/setup` | intelligence | Returns `{secret, otpauthUrl}` for enrolment |
+| POST | `/mfa/verify-setup` | intelligence | `{code}` confirms enrolment |
+| GET | `/dashboard?from=&to=` | intelligence (ready) | Aggregated platform/commercial/industry/product stats + trends + previous-period comparison |
+| GET | `/audit-logs?limit=` | intelligence (ready) | Administrator audit trail |
+| GET | `/export?format=csv\|xlsx&report=full\|platform\|commercial\|industry\|product&from=&to=` | intelligence (ready) | Aggregated export (no identifiers; small groups suppressed); audit-logged |

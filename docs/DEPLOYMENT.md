@@ -49,6 +49,8 @@ For production hosts, prefer a managed database (below) and set `DATABASE_URL` a
 | `COOKIE_SECURE` | recommended | `true` behind HTTPS |
 | `RUN_MIGRATIONS` | no | `true` to migrate at startup |
 | `ALLOW_DEV_PLAN_ACTIVATION` | no | **Dev/demo only** — enables free plan activation; keep `false` in production |
+| `INTELLIGENCE_ADMIN_EMAIL` | no | Intelligence admin email (default `kaniruddh14962@gmail.com`) |
+| `INTELLIGENCE_INITIAL_PASSWORD` | first setup only | Provisions the Intelligence admin on first login (forced change + TOTP enrolment). Set in hosting secrets, never in git; remove after provisioning. See docs/INTELLIGENCE.md |
 | `SMTP_HOST/PORT/USER/PASS/FROM` | no | Real email delivery; without it, mail goes to the dev outbox (`OUTBOX_DIR`) |
 | `OUTBOX_DIR` | no | Where the dev mail outbox writes `emails.jsonl` |
 | `STORAGE_DRIVER` | no | `local` (default) or `s3` |

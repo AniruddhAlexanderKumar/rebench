@@ -1,5 +1,7 @@
 # Rebench — Repair. Track. Grow.
 
+*A product by Aᴷ*
+
 Rebench is an open-source SaaS for electronics repair businesses (phones, laptops, and general
 electronics), built for the Indian market. It runs the complete workshop workflow:
 
@@ -111,6 +113,14 @@ See [docs/BILLING.md](docs/BILLING.md) for the test-mode runbook and live go-liv
 **Differentiators built in** — warranty tracking with repeat-repair flags, per-job gross
 profitability, smart low-stock alerts. No AI features (nothing here needs them).
 
+**Rebench Intelligence (private admin area)** — a separate, restricted dashboard at
+`/intelligence/login` + `/intelligence/dashboard` for platform analytics: growth, active users,
+retention, MRR/ARR, churn, industry benchmarking (opted-in organisations only, small groups
+suppressed), product-usage and performance signals, CSV/XLSX exports and a full admin audit log.
+It has its own administrator account (provisioned from the `INTELLIGENCE_INITIAL_PASSWORD`
+deployment secret, forced password change + TOTP 2FA on first login) and is never accessible to
+tenant users. See [docs/INTELLIGENCE.md](docs/INTELLIGENCE.md).
+
 ## Tech stack
 
 - **Web:** React 18 + TypeScript + Vite + Tailwind CSS v4 (shadcn/ui-style components)
@@ -135,7 +145,7 @@ docker-compose.yml   postgres + api + web
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md) · [API reference](docs/API.md)
+- [Architecture](docs/ARCHITECTURE.md) · [API reference](docs/API.md) · [Intelligence](docs/INTELLIGENCE.md)
 - [Deployment](docs/DEPLOYMENT.md) · [Billing / Razorpay](docs/BILLING.md)
 - [Known limitations](docs/KNOWN_LIMITATIONS.md) · [Open-source audit](docs/OPEN_SOURCE_AUDIT.md)
 
@@ -179,6 +189,8 @@ Copy `.env.example` and fill in values. Never commit real secrets.
 | `STORAGE_DRIVER=s3` + `S3_*` | no | S3-compatible photo storage |
 | `RAZORPAY_KEY_ID/SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_PLAN_ID_PRO/BUSINESS` | for billing | Test-mode keys until live activation |
 | `ALLOW_DEV_PLAN_ACTIVATION` | no | Dev/demo only — keep `false` in production |
+| `INTELLIGENCE_ADMIN_EMAIL` | no | Intelligence admin email (defaults to the authorised admin) |
+| `INTELLIGENCE_INITIAL_PASSWORD` | first setup | Secret used once to provision the Intelligence admin, who must change it + enrol 2FA at first login. Never commit a real value |
 
 ## License
 
