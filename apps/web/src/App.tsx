@@ -23,6 +23,8 @@ import { ReportsPage } from "./pages/app/Reports";
 import { EmployeesPage } from "./pages/app/Employees";
 import { SettingsPage } from "./pages/app/Settings";
 import { BillingPage } from "./pages/app/Billing";
+import { IntelligenceLoginPage } from "./pages/intelligence/IntelligenceLogin";
+import { IntelligenceDashboardPage } from "./pages/intelligence/IntelligenceDashboard";
 
 function Protected({ children }: { children: ReactNode }) {
   const { me, loading } = useAuth();
@@ -60,6 +62,10 @@ export default function App() {
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/accept-invite" element={<AcceptInvitePage />} />
         </Route>
+
+        {/* Private administrator area — separate auth, outside tenant layouts */}
+        <Route path="/intelligence/login" element={<IntelligenceLoginPage />} />
+        <Route path="/intelligence/dashboard" element={<IntelligenceDashboardPage />} />
 
         <Route
           element={

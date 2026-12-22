@@ -11,6 +11,7 @@ interface SettingsResponse {
     id: string; name: string; email: string; phone?: string | null; address?: string | null;
     gstin?: string | null; currency: string; taxRateBps: number; plan: string;
     deletionRequestedAt?: string | null;
+    analyticsOptIn?: boolean; analyticsOptedInAt?: string | null; analyticsOptedOutAt?: string | null;
   };
   branches: Branch[];
   plan: { name: string; multipleBranches: boolean };
@@ -30,6 +31,7 @@ export function SettingsPage() {
   const [form, setForm] = useState({ name: "", email: "", phone: "", address: "", gstin: "", taxRateBps: "1800" });
   const [busy, setBusy] = useState(false);
   const [branchForm, setBranchForm] = useState({ name: "", address: "" });
+  const [analyticsOptIn, setAnalyticsOptIn] = useState(false);
   const [audit, setAudit] = useState<AuditLog[]>([]);
 
   const load = useCallback(async () => {
@@ -42,6 +44,7 @@ export function SettingsPage() {
         address: d.organisation.address ?? "", gstin: d.organisation.gstin ?? "",
         taxRateBps: String(d.organisation.taxRateBps),
       });
+      setAnalyticsOptIn(d.organisation.analyticsOptIn ?? false);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load settings.");
@@ -72,6 +75,36 @@ export function SettingsPage() {
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save settings.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveAnalyticsPreference = async () => {
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      await apiPatch("/api/organisation/settings", { analyticsOptIn });
+      setNotice(analyticsOptIn
+        ? "Thank you — this organisation now contributes fully anonymised statistics to industry benchmarking."
+        : "Analytics preference saved. This organisation is excluded from future benchmarking aggregates.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save analytics preference.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const withdrawAnalytics = async () => {
+    if (!window.confirm("Withdraw analytics consent and delete this organisation's contributions from future benchmarking? This takes effect immediately.")) return;
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      const res = await apiPost<{ message: string }>("/api/organisation/analytics/withdraw", {});
+      setAnalyticsOptIn(false);
+      setNotice(res.message);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not withdraw analytics consent.");
     } finally {
       setBusy(false);
     }
@@ -180,6 +213,45 @@ export function SettingsPage() {
                 <Button type="submit" loading={busy}>Add branch</Button>
               </form>
             )}
+          </Card>
+
+          <Card className="p-5">
+            <h2 className="font-semibold text-slate-900">Analytics & benchmarking preferences</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              With your permission, Rebench includes this organisation in fully anonymised industry statistics
+              (repair categories, turnaround, completion rates) used for product improvement and future commercial
+              benchmarking. No customer contacts, invoice details, device serials or organisation identity are ever
+              included, and categories from fewer than 5 organisations are suppressed.
+            </p>
+            <p className="mt-2 text-sm">
+              <span className="text-slate-500">Current status: </span>
+              {data?.organisation.analyticsOptIn
+                ? <span className="font-semibold text-emerald-700">Opted in{data.organisation.analyticsOptedInAt ? ` since ${fmtDateTime(data.organisation.analyticsOptedInAt)}` : ""}</span>
+                : <span className="font-semibold text-slate-700">Opted out</span>}
+            </p>
+            <label className="mt-3 flex items-start gap-2 text-sm text-slate-600">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 shrink-0 accent-brand-700"
+                checked={analyticsOptIn}
+                onChange={(e) => setAnalyticsOptIn(e.target.checked)}
+                disabled={!can("org:settings")}
+              />
+              <span>Include this organisation in anonymised benchmarking aggregates.</span>
+            </label>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {can("org:settings") && (
+                <Button variant="outline" loading={busy} onClick={() => void saveAnalyticsPreference()}>Save preference</Button>
+              )}
+              {can("org:settings") && data?.organisation.analyticsOptIn && (
+                <Button variant="danger" loading={busy} onClick={() => void withdrawAnalytics()}>Withdraw consent & delete contributions</Button>
+              )}
+            </div>
+            <p className="mt-2 text-xs text-slate-400">
+              Retention: aggregates are recomputed from source records, so withdrawing deletes your future
+              contributions immediately. Operational records (tickets, invoices) are retained while your workspace
+              is active and erased under the workspace deletion process.
+            </p>
           </Card>
 
           <Card className="p-5">

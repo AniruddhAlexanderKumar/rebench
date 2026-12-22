@@ -16,7 +16,10 @@ export function Logo({ dark = false }: { dark?: boolean }) {
         <Wrench className="h-5 w-5" aria-hidden />
       </span>
       <span className="leading-tight">
-        <span className={cn("block text-lg font-bold tracking-tight", dark ? "text-white" : "text-slate-900")}>Rebench</span>
+        <span className={cn("flex items-baseline gap-1.5 text-lg font-bold tracking-tight", dark ? "text-white" : "text-slate-900")}>
+          Rebench
+          <span className={cn("text-[11px] font-medium", dark ? "text-slate-400" : "text-slate-400")}>by Aᴷ</span>
+        </span>
         <span className={cn("block text-[10px] font-semibold uppercase tracking-widest", dark ? "text-teal-300" : "text-brand-700")}>
           Repair · Track · Grow
         </span>
@@ -106,7 +109,7 @@ export function PublicLayout() {
           </nav>
         </div>
         <div className="border-t border-slate-800 py-4 text-center text-xs text-slate-500">
-          © {new Date().getFullYear()} Rebench. Repair. Track. Grow.
+          © {new Date().getFullYear()} Rebench · A product by Aᴷ
         </div>
       </footer>
     </div>
@@ -181,6 +184,7 @@ export function AppLayout() {
           Email not verified yet — check your inbox for the verification link.
         </p>
       )}
+      <p className="mt-3 text-[11px] text-slate-500">A product by Aᴷ</p>
     </div>
   );
 

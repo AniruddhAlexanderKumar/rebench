@@ -71,6 +71,7 @@ export function RegisterPage() {
   const { register, me } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ businessName: "", ownerName: "", email: "", phone: "", password: "" });
+  const [analyticsOptIn, setAnalyticsOptIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -88,6 +89,7 @@ export function RegisterPage() {
         email: form.email.trim(),
         password: form.password,
         phone: form.phone.trim() || undefined,
+        analyticsOptIn,
       });
       navigate("/app");
     } catch (err) {
@@ -108,6 +110,18 @@ export function RegisterPage() {
         <Field label="Password" hint="Minimum 8 characters.">
           <Input type="password" required minLength={8} autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
         </Field>
+        <label className="flex items-start gap-2 text-sm text-slate-600">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 shrink-0 accent-brand-700"
+            checked={analyticsOptIn}
+            onChange={(e) => setAnalyticsOptIn(e.target.checked)}
+          />
+          <span>
+            Share fully anonymised repair statistics for industry benchmarking (optional). No customer or invoice
+            details are shared, small groups are suppressed, and you can withdraw anytime in Settings.
+          </span>
+        </label>
         <Button type="submit" loading={busy} className="w-full">Create business & open Rebench</Button>
         <p className="text-center text-sm text-slate-600">
           Already have an account? <Link to="/login" className="font-semibold text-brand-700 hover:underline">Log in</Link>
