@@ -16,7 +16,7 @@ const MATRIX: Record<Role, string[]> = {
     "quote:create", "quote:read", "quote:update", "quote:send", "quote:approve", "quote:convert",
     "invoice:create", "invoice:read", "invoice:update", "invoice:issue", "invoice:pdf",
     "payment:create", "payment:read", "payment:refund",
-    "report:basic", "report:advanced", "org:settings", "audit:read",
+    "report:basic", "report:advanced", "org:settings", "employee:invite", "audit:read",
   ],
   technician: [
     "ticket:create", "ticket:read", "ticket:update", "ticket:status", "ticket:parts",

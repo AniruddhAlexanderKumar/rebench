@@ -45,6 +45,7 @@ export const PERMISSIONS = [
   "report:basic",
   "report:advanced",
   "employee:manage",
+  "employee:invite",
   "org:settings",
   "org:billing",
   "org:export",
@@ -69,6 +70,7 @@ const MANAGER: Permission[] = [
   "payment:create", "payment:read", "payment:refund",
   "report:basic", "report:advanced",
   "org:settings",
+  "employee:invite",
   "audit:read",
 ];
 

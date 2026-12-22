@@ -5,13 +5,11 @@ import { Logo } from "../../components/Layout";
 import { Button, Card, ErrorBanner, Field, Input, Spinner } from "../../components/ui";
 import {
   intelChangePassword,
-  intelForgotPassword,
   intelLogin,
   intelMe,
-  intelResetPassword,
 } from "../../lib/intelligence";
 
-type Step = "loading" | "login" | "change" | "forgot" | "reset";
+type Step = "loading" | "login" | "change";
 
 function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong. Please try again.";
@@ -19,7 +17,7 @@ function errMsg(err: unknown): string {
 
 /**
  * Restricted administrator sign-in. Steps: password → (forced change on first
- * login) → dashboard. Password recovery via emailed reset link.
+ * login) → dashboard. Recovery requires privileged authenticated admin controls.
  */
 export function IntelligenceLoginPage() {
   const navigate = useNavigate();
@@ -29,18 +27,11 @@ export function IntelligenceLoginPage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [resetToken, setResetToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get("token");
-    if (token) {
-      setResetToken(token);
-      setStep("reset");
-      return;
-    }
     intelMe()
       .then(({ admin }) => {
         if (admin.ready) navigate("/intelligence/dashboard", { replace: true });
@@ -85,45 +76,6 @@ export function IntelligenceLoginPage() {
     }
   };
 
-  const submitForgot = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true); setError(null); setNotice(null);
-    try {
-      const res = await intelForgotPassword(email.trim());
-      setNotice(res.message);
-    } catch (err) {
-      setError(errMsg(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submitReset = async (e: FormEvent) => {
-    e.preventDefault();
-    if (newPassword !== confirmPassword) {
-      setError("New passwords do not match.");
-      return;
-    }
-    setBusy(true); setError(null);
-    try {
-      await intelResetPassword(resetToken, newPassword);
-      setNotice("Password reset. Sign in with your new password.");
-      setResetToken("");
-      setNewPassword("");
-      setConfirmPassword("");
-      setStep("login");
-    } catch (err) {
-      setError(errMsg(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const backToLogin = () => {
-    setStep("login");
-    setError(null);
-  };
-
   return (
     <div className="flex min-h-screen flex-col bg-ink-900">
       <header className="border-b border-white/10">
@@ -165,48 +117,7 @@ export function IntelligenceLoginPage() {
                   <Input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
                 </Field>
                 <Button type="submit" loading={busy} className="w-full">Sign in to Intelligence</Button>
-                <button
-                  type="button"
-                  className="w-full text-center text-sm font-medium text-brand-700 hover:underline"
-                  onClick={() => { setStep("forgot"); setError(null); setNotice(null); }}
-                >
-                  Forgot your password?
-                </button>
-              </form>
-            )}
 
-            {step === "forgot" && (
-              <form onSubmit={submitForgot} className="space-y-4">
-                <p className="flex items-start gap-2 text-sm text-slate-500">
-                  <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-brand-700" aria-hidden />
-                  Enter the administrator email and we will send a secure password-reset link (valid for 1 hour) if an account exists.
-                </p>
-                <Field label="Administrator email">
-                  <Input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
-                </Field>
-                <Button type="submit" loading={busy} className="w-full">Send reset link</Button>
-                <button type="button" className="w-full text-center text-sm font-medium text-brand-700 hover:underline" onClick={backToLogin}>
-                  Back to sign-in
-                </button>
-              </form>
-            )}
-
-            {step === "reset" && (
-              <form onSubmit={submitReset} className="space-y-4">
-                <p className="flex items-start gap-2 text-sm text-slate-500">
-                  <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-brand-700" aria-hidden />
-                  Choose a new password (12+ characters). You will need to sign in again afterwards.
-                </p>
-                <Field label="New password">
-                  <Input type="password" required minLength={12} autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-                </Field>
-                <Field label="Confirm new password">
-                  <Input type="password" required minLength={12} autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
-                </Field>
-                <Button type="submit" loading={busy} className="w-full">Reset password</Button>
-                <button type="button" className="w-full text-center text-sm font-medium text-brand-700 hover:underline" onClick={backToLogin}>
-                  Back to sign-in
-                </button>
               </form>
             )}
 

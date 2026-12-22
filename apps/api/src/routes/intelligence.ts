@@ -8,6 +8,7 @@ import {
   intelligenceAdmins,
   intelligenceAuditLogs,
   intelligenceSessions,
+  intelligenceRecoveryCodes,
   type intelligenceAdmins as adminsTable,
 } from "../db/schema.js";
 import { ApiError, badRequest, unauthorized } from "../lib/errors.js";
@@ -18,8 +19,8 @@ import {
   type IntelligenceAdmin,
 } from "../lib/intelligence.js";
 import { hashPassword, verifyPassword } from "../lib/passwords.js";
-import { sendEmail } from "../lib/mailer.js";
 import { generateToken, hashToken } from "../lib/tokens.js";
+import { generateRecoveryCodes, recoveryCodeHash } from "../lib/recovery-codes.js";
 import { parseCookies } from "../middleware/auth.js";
 import { validateBody } from "../middleware/validate.js";
 import { getEnv } from "../env.js";
@@ -41,7 +42,6 @@ import {
 
 const COOKIE_NAME = "rebench_intel_session";
 const FULL_SESSION_MS = 8 * 60 * 60 * 1000;
-const RESET_TTL_MS = 60 * 60 * 1000;
 const LOCK_MS = 15 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 5;
 
@@ -146,11 +146,6 @@ const loginSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string().min(1).max(200),
 });
-const forgotPasswordSchema = z.object({ email: z.string().trim().email().max(254) });
-const resetPasswordSchema = z.object({
-  token: z.string().min(10).max(300),
-  newPassword: z.string().min(12).max(200),
-});
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(200),
   newPassword: z.string().min(12).max(200),
@@ -212,54 +207,29 @@ intelligenceRouter.post("/login", loginLimiter, validateBody(loginSchema), async
   res.json({ admin: publicAdmin({ ...admin, lastLoginAt: new Date() }) });
 });
 
-intelligenceRouter.post("/forgot-password", loginLimiter, validateBody(forgotPasswordSchema), async (req: Request, res: Response) => {
-  const body = req.body as z.infer<typeof forgotPasswordSchema>;
-  const email = body.email.toLowerCase();
-  const admin = await ensureIntelligenceAdmin();
-  if (admin && email === admin.email) {
-    const token = generateToken(32);
-    await getDb()
-      .update(intelligenceAdmins)
-      .set({ passwordResetTokenHash: hashToken(token), passwordResetExpiresAt: new Date(Date.now() + RESET_TTL_MS), updatedAt: new Date() })
-      .where(eq(intelligenceAdmins.id, admin.id));
-    const appUrl = getEnv().APP_URL;
-    await sendEmail({
-      to: admin.email,
-      subject: "Reset your Rebench Intelligence password",
-      text: `Reset your Rebench Intelligence administrator password (link valid 1 hour):\n${appUrl}/intelligence/reset-password?token=${token}\n\nIf you did not request this, ignore this email.`,
-    });
-    await logIntelligenceAudit(admin.id, "password_reset_requested", req);
-  }
-  res.json({ ok: true, message: "If an account exists for that email, a reset link has been sent." });
+// Privileged, authenticated recovery only. An administrator must prove the current
+// password; no email-token or unauthenticated reset route exists.
+intelligenceRouter.post("/recovery-codes/regenerate", requireIntelFull, validateBody(z.object({ currentPassword: z.string().min(1).max(200) })), async (req: Request, res: Response) => {
+  const admin = req.intelAdmin!;
+  if (!(await verifyPassword((req.body as {currentPassword:string}).currentPassword, admin.passwordHash))) throw unauthorized("Current password is incorrect");
+  const codes = generateRecoveryCodes();
+  await getDb().transaction(async (tx) => {
+    await tx.delete(intelligenceRecoveryCodes).where(eq(intelligenceRecoveryCodes.adminId, admin.id));
+    await tx.insert(intelligenceRecoveryCodes).values(codes.map((code) => ({ adminId: admin.id, codeHash: recoveryCodeHash(code) })));
+  });
+  await logIntelligenceAudit(admin.id, "recovery_codes_regenerated", req);
+  res.json({ recoveryCodes: codes });
 });
 
-intelligenceRouter.post("/reset-password", loginLimiter, validateBody(resetPasswordSchema), async (req: Request, res: Response) => {
-  const body = req.body as z.infer<typeof resetPasswordSchema>;
-  const db = getDb();
-  const [admin] = await db
-    .select()
-    .from(intelligenceAdmins)
-    .where(eq(intelligenceAdmins.passwordResetTokenHash, hashToken(body.token)))
-    .limit(1);
-  if (!admin || !admin.passwordResetExpiresAt || admin.passwordResetExpiresAt.getTime() < Date.now()) {
-    throw badRequest("Invalid or expired reset link");
-  }
-  await db
-    .update(intelligenceAdmins)
-    .set({
-      passwordHash: await hashPassword(body.newPassword),
-      mustChangePassword: false,
-      passwordResetTokenHash: null,
-      passwordResetExpiresAt: null,
-      failedAttempts: 0,
-      lockedUntil: null,
-      updatedAt: new Date(),
-    })
-    .where(eq(intelligenceAdmins.id, admin.id));
-  // Force re-login everywhere after a password reset.
-  await db.delete(intelligenceSessions).where(eq(intelligenceSessions.adminId, admin.id));
-  await logIntelligenceAudit(admin.id, "password_reset_completed", req);
-  res.json({ ok: true });
+intelligenceRouter.post("/recover-password", requireIntelFull, loginLimiter, validateBody(z.object({ currentPassword: z.string().min(1).max(200), newPassword: z.string().min(8).max(200) })), async (req: Request, res: Response) => {
+  const admin = req.intelAdmin!;
+  const body = req.body as {currentPassword:string;newPassword:string};
+  if (!(await verifyPassword(body.currentPassword, admin.passwordHash))) throw unauthorized("Current password is incorrect");
+  await getDb().update(intelligenceAdmins).set({ passwordHash: await hashPassword(body.newPassword), mustChangePassword: false, failedAttempts: 0, lockedUntil: null, updatedAt: new Date() }).where(eq(intelligenceAdmins.id, admin.id));
+  await getDb().delete(intelligenceSessions).where(eq(intelligenceSessions.adminId, admin.id));
+  await logIntelligenceAudit(admin.id, "privileged_password_recovery", req);
+  res.clearCookie(COOKIE_NAME, { ...cookieOptions(0), maxAge: undefined });
+  res.json({ ok: true, message: "Password updated. All sessions were revoked; sign in again." });
 });
 
 intelligenceRouter.post("/logout", async (req: Request, res: Response) => {

@@ -18,6 +18,7 @@ export function EmployeesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const [invite, setInvite] = useState({ email: "", role: "technician" });
   const [busy, setBusy] = useState(false);
 
@@ -39,8 +40,9 @@ export function EmployeesPage() {
     e.preventDefault();
     setBusy(true); setError(null); setNotice(null);
     try {
-      await apiPost("/api/employees/invite", { email: invite.email.trim(), role: invite.role });
-      setNotice(`Invitation emailed to ${invite.email.trim()}.`);
+      const result = await apiPost<{inviteUrl:string; emailDelivery:boolean}>("/api/employees/invite", { email: invite.email.trim(), role: invite.role });
+      setInviteUrl(result.inviteUrl);
+      setNotice(result.emailDelivery ? "Invitation link created; optional email notification sent." : "Invitation created. Copy and share this link securely; it is shown only here and expires in 24 hours.");
       setInvite({ email: "", role: "technician" });
       await load();
     } catch (err) {
@@ -70,7 +72,7 @@ export function EmployeesPage() {
     }
   };
 
-  if (!can("employee:manage")) {
+  if (!can("employee:manage") && !can("employee:invite")) {
     return (
       <div>
         <PageHeader title="Employees" subtitle="Team management" />
@@ -84,8 +86,9 @@ export function EmployeesPage() {
       <PageHeader title="Employees" subtitle={`Your team on the ${me?.plan.name} plan · ${me?.usage.employees ?? 0} active`} />
       <ErrorBanner message={error} onClose={() => setError(null)} />
       {notice && (
-        <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
-          <UserCheck className="h-4 w-4 shrink-0" aria-hidden /> {notice}
+        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+          <div className="flex items-center gap-2"><UserCheck className="h-4 w-4 shrink-0" aria-hidden /> {notice}</div>
+          {inviteUrl && <div className="mt-2 flex gap-2"><Input readOnly value={inviteUrl} aria-label="Invitation URL" /><Button variant="outline" onClick={() => void navigator.clipboard.writeText(inviteUrl)}>Copy link</Button></div>}
         </div>
       )}
 
@@ -152,7 +155,7 @@ export function EmployeesPage() {
                 {data.pendingInvites.map((inv) => (
                   <li key={inv.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
                     <span className="text-slate-700">{inv.email} · {titleCase(inv.role)}</span>
-                    <span className="text-xs text-slate-400">Expires {fmtDate(inv.expiresAt)}</span>
+                    <span className="flex items-center gap-2 text-xs text-slate-400">Expires {fmtDate(inv.expiresAt)} <Button variant="ghost" onClick={async () => { await apiPost(`/api/employees/invites/${inv.id}/revoke`, {}); await load(); }}>Revoke</Button></span>
                   </li>
                 ))}
               </ul>

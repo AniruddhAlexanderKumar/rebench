@@ -213,6 +213,7 @@ export const authTokens = pgTable(
     tokenHash: text("token_hash").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     usedAt: timestamp("used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
     createdById: uuid("created_by_id").references(() => users.id),
     createdAt: createdAt(),
   },
@@ -691,7 +692,7 @@ export const intelligenceAdmins = pgTable(
     passwordHash: text("password_hash").notNull(),
     /** Forced password change after the initial (env-provisioned) login. */
     mustChangePassword: boolean("must_change_password").notNull().default(true),
-    /** SHA-256 hash of the single-use password-reset token (null when none pending). */
+    /** Retained nullable fields for deployed-schema compatibility; unused by recovery. */
     passwordResetTokenHash: text("password_reset_token_hash"),
     passwordResetExpiresAt: timestamp("password_reset_expires_at", { withTimezone: true }),
     failedAttempts: integer("failed_attempts").notNull().default(0),
@@ -736,4 +737,44 @@ export const intelligenceAuditLogs = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("intelligence_audit_created_idx").on(t.createdAt)],
+);
+
+// ── Offline recovery codes (email-free account recovery) ─────────────────────
+// Each code is shown to the user exactly once (at registration, invitation
+// acceptance, or regeneration from an authenticated session). Only SHA-256
+// hashes are stored; every code is single-use. Intelligence codes live in a
+// separate table to preserve the strict tenant/admin separation.
+
+export const recoveryCodes = pgTable(
+  "recovery_codes",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("recovery_codes_hash_unique").on(t.codeHash),
+    index("recovery_codes_user_idx").on(t.userId),
+  ],
+);
+
+export const intelligenceRecoveryCodes = pgTable(
+  "intelligence_recovery_codes",
+  {
+    id: id(),
+    adminId: uuid("admin_id")
+      .notNull()
+      .references(() => intelligenceAdmins.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("intelligence_recovery_codes_hash_unique").on(t.codeHash),
+    index("intelligence_recovery_codes_admin_idx").on(t.adminId),
+  ],
 );

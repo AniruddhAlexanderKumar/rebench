@@ -8,7 +8,7 @@ interface AuthState {
   me: MeResponse | null;
   refresh: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
-  register: (payload: { businessName: string; ownerName: string; email: string; password: string; phone?: string; analyticsOptIn?: boolean }) => Promise<void>;
+  register: (payload: { businessName: string; ownerName: string; email: string; password: string; phone?: string; analyticsOptIn?: boolean }) => Promise<string[]>;
   logout: () => Promise<void>;
   can: (permission: string) => boolean;
 }
@@ -39,8 +39,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await refresh();
   };
   const register = async (payload: { businessName: string; ownerName: string; email: string; password: string; phone?: string; analyticsOptIn?: boolean }) => {
-    await apiPost("/api/auth/register", payload);
+    const result = await apiPost<{ recoveryCodes: string[] }>("/api/auth/register", payload);
     await refresh();
+    return result.recoveryCodes;
   };
   const logout = async () => {
     try {

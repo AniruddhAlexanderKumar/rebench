@@ -74,16 +74,17 @@ export function RegisterPage() {
   const [analyticsOptIn, setAnalyticsOptIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
   useEffect(() => {
-    if (me) navigate("/app", { replace: true });
-  }, [me, navigate]);
+    if (me && !recoveryCodes) navigate("/app", { replace: true });
+  }, [me, navigate, recoveryCodes]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true); setError(null);
     try {
-      await register({
+      const codes = await register({
         businessName: form.businessName.trim(),
         ownerName: form.ownerName.trim(),
         email: form.email.trim(),
@@ -91,7 +92,8 @@ export function RegisterPage() {
         phone: form.phone.trim() || undefined,
         analyticsOptIn,
       });
-      navigate("/app");
+      setRecoveryCodes(codes);
+
     } catch (err) {
       setError(errMsg(err));
     } finally {
@@ -100,9 +102,9 @@ export function RegisterPage() {
   };
 
   return (
-    <AuthShell title="Create your repair business" subtitle="Free plan included — 20 repair tickets a month, no card required.">
+    <AuthShell title={recoveryCodes ? "Save your recovery codes" : "Create your repair business"} subtitle={recoveryCodes ? "These are shown once. Download or copy them and store them offline." : "Free plan included — 20 repair tickets a month, no card required."}>
       <ErrorBanner message={error} onClose={() => setError(null)} />
-      <form onSubmit={submit} className="space-y-4">
+      {recoveryCodes ? <div className="space-y-4"><pre className="whitespace-pre-wrap rounded-lg bg-slate-100 p-4 font-mono text-sm">{recoveryCodes.join("\n")}</pre><Button className="w-full" onClick={() => navigate("/app")}>I have saved my codes — continue</Button></div> : <form onSubmit={submit} className="space-y-4">
         <Field label="Business name"><Input required value={form.businessName} onChange={(e) => setForm({ ...form, businessName: e.target.value })} placeholder="e.g. Sharma Mobile Care" /></Field>
         <Field label="Your name"><Input required autoComplete="name" value={form.ownerName} onChange={(e) => setForm({ ...form, ownerName: e.target.value })} placeholder="e.g. Rohan Sharma" /></Field>
         <Field label="Work email"><Input type="email" required autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@yourshop.in" /></Field>
@@ -129,7 +131,7 @@ export function RegisterPage() {
         <p className="text-center text-xs text-slate-400">
           By continuing you agree to the <Link to="/terms" className="underline">Terms</Link> and <Link to="/privacy" className="underline">Privacy Policy</Link>.
         </p>
-      </form>
+      </form>}
     </AuthShell>
   );
 }
@@ -164,74 +166,26 @@ export function VerifyEmailPage() {
 
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
-  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true); setError(null);
-    try {
-      await apiPost("/api/auth/forgot-password", { email: email.trim() });
-      setSent(true);
-    } catch (err) {
-      setError(errMsg(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <AuthShell title="Reset your password" subtitle="We'll email you a secure reset link.">
-      <ErrorBanner message={error} onClose={() => setError(null)} />
-      {sent ? (
-        <p className="flex items-start gap-2 text-sm text-slate-700">
-          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-brand-700" aria-hidden />
-          If an account exists for that email, a reset link is on its way. Check your inbox (and spam folder).
-        </p>
-      ) : (
-        <form onSubmit={submit} className="space-y-4">
-          <Field label="Email"><Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
-          <Button type="submit" loading={busy} className="w-full">Send reset link</Button>
-          <p className="text-center text-sm"><Link to="/login" className="font-medium text-brand-700 hover:underline">Back to log in</Link></p>
-        </form>
-      )}
-    </AuthShell>
-  );
+  const submit = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setError(null); try { await apiPost("/api/auth/recover-password", { email: email.trim(), code, newPassword: password }); setDone(true); } catch (err) { setError(errMsg(err)); } finally { setBusy(false); } };
+  return <AuthShell title="Recover your password" subtitle="Use one of the offline recovery codes you saved at setup or regeneration.">
+    <ErrorBanner message={error} onClose={() => setError(null)} />
+    {done ? <p className="text-sm text-emerald-800">Password updated. Sign in with your new password. This recovery code cannot be used again.</p> : <form onSubmit={submit} className="space-y-4">
+      <Field label="Account email"><Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
+      <Field label="Unused recovery code"><Input required autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
+      <Field label="New password"><Input type="password" required minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+      <Button type="submit" loading={busy} className="w-full">Reset password</Button>
+      <p className="text-center text-sm"><Link to="/login" className="font-medium text-brand-700 hover:underline">Back to log in</Link></p>
+    </form>}
+  </AuthShell>;
 }
 
 export function ResetPasswordPage() {
-  const [params] = useSearchParams();
-  const token = params.get("token") ?? "";
-  const navigate = useNavigate();
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true); setError(null);
-    try {
-      await apiPost("/api/auth/reset-password", { token, newPassword: password });
-      navigate("/login?reset=1");
-    } catch (err) {
-      setError(errMsg(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <AuthShell title="Choose a new password" subtitle="Your reset link is single-use.">
-      <ErrorBanner message={error} onClose={() => setError(null)} />
-      <form onSubmit={submit} className="space-y-4">
-        <Field label="New password" hint="Minimum 8 characters.">
-          <Input type="password" required minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </Field>
-        <Button type="submit" loading={busy} className="w-full">Set new password</Button>
-      </form>
-    </AuthShell>
-  );
+  return <AuthShell title="Email reset links are disabled" subtitle="Rebench recovery is designed to work offline."><p className="text-sm text-slate-700">Use a saved one-time recovery code to reset your password.</p><Link className="mt-4 inline-block text-brand-700" to="/forgot-password">Recover with a code</Link></AuthShell>;
 }
 
 export function AcceptInvitePage() {
@@ -243,6 +197,7 @@ export function AcceptInvitePage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
   useEffect(() => {
     if (!token) { setError("No invitation token in this link."); return; }
@@ -255,8 +210,8 @@ export function AcceptInvitePage() {
     e.preventDefault();
     setBusy(true); setError(null);
     try {
-      await apiPost("/api/auth/accept-invite", { token, name: name.trim(), password });
-      navigate("/app");
+      const result = await apiPost<{recoveryCodes:string[]}>("/api/auth/accept-invite", { token, name: name.trim(), password });
+      setRecoveryCodes(result.recoveryCodes);
     } catch (err) {
       setError(errMsg(err));
     } finally {
@@ -267,7 +222,7 @@ export function AcceptInvitePage() {
   return (
     <AuthShell title="Join your team on Rebench" subtitle={info ? `You've been invited to ${info.organisationName} as ${info.role}.` : "Loading your invitation…"}>
       <ErrorBanner message={error} onClose={() => setError(null)} />
-      {info && (
+      {recoveryCodes ? <div className="space-y-4"><p className="text-sm">Save these offline now. They will not be shown again.</p><pre className="whitespace-pre-wrap rounded-lg bg-slate-100 p-4 font-mono text-sm">{recoveryCodes.join("\n")}</pre><Button className="w-full" onClick={() => navigate("/app")}>I have saved the codes</Button></div> : info && (
         <form onSubmit={submit} className="space-y-4">
           <Field label="Email (from invitation)"><Input value={info.email} disabled /></Field>
           <Field label="Your name"><Input required value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></Field>

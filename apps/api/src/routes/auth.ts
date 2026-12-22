@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { and, eq, isNull } from "drizzle-orm";
 import { getDb } from "../db/client.js";
-import { authTokens, branches, organisations, users, sessions } from "../db/schema.js";
+import { authTokens, branches, organisations, users, sessions, recoveryCodes } from "../db/schema.js";
 import { hashPassword, verifyPassword } from "../lib/passwords.js";
 import { addDays, generateToken, hashToken } from "../lib/tokens.js";
 import { ApiError, badRequest, conflict, notFound, unauthorized } from "../lib/errors.js";
@@ -12,6 +12,7 @@ import { getEnv } from "../env.js";
 import { notifyCustomer } from "../lib/notify.js";
 import { logAudit } from "../lib/audit.js";
 import { effectivePlan } from "../billing/plans.js";
+import { generateRecoveryCodes, recoveryCodeHash } from "../lib/recovery-codes.js";
 import { activeEmployeeCount, assertEmployeeWithinLimit, getOrgRow, ticketsCreatedThisMonth } from "./helpers.js";
 
 export const registerSchema = z.object({
@@ -77,7 +78,10 @@ async function consumeToken(token: string, purpose: "verify_email" | "password_r
     .where(and(eq(authTokens.tokenHash, hashToken(token)), eq(authTokens.purpose, purpose)))
     .limit(1);
   const row = rows[0];
-  if (!row || row.usedAt || row.expiresAt.getTime() < Date.now()) {
+  if (row && purpose === "invite" && !row.usedAt && !row.revokedAt && row.expiresAt.getTime() < Date.now()) {
+    if (row.organisationId) await logAudit({ organisationId: row.organisationId, userId: row.createdById, action: "employee.invited_expired", entityType: "auth_token", entityId: row.id, metadata: { email: row.email }, ipAddress: null });
+  }
+  if (!row || row.usedAt || row.revokedAt || row.expiresAt.getTime() < Date.now()) {
     throw badRequest("This link is invalid or has expired. Please request a new one.");
   }
   return row;
@@ -116,7 +120,9 @@ authRouter.post("/register", validateBody(registerSchema), async (req: Request, 
         role: "owner",
       })
       .returning();
-    return { org, user };
+    const recovery = generateRecoveryCodes();
+    await tx.insert(recoveryCodes).values(recovery.map((code) => ({ userId: user.id, codeHash: recoveryCodeHash(code) })));
+    return { org, user, recovery };
   });
 
   const verifyToken = await issueToken({
@@ -149,6 +155,7 @@ authRouter.post("/register", validateBody(registerSchema), async (req: Request, 
   res.status(201).json({
     user: publicUser(created.user),
     organisation: { id: created.org.id, name: created.org.name, plan: created.org.plan },
+    recoveryCodes: created.recovery,
   });
 });
 
@@ -231,60 +238,37 @@ authRouter.post(
   },
 );
 
-// POST /api/auth/forgot-password — always returns the same generic response.
-authRouter.post(
-  "/forgot-password",
-  validateBody(z.object({ email })),
-  async (req: Request, res: Response) => {
-    const db = getDb();
-    const [user] = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, (req.body as { email: string }).email.toLowerCase()))
-      .limit(1);
-    if (user && !user.disabledAt) {
-      const token = await issueToken({
-        userId: user.id,
-        organisationId: user.organisationId,
-        email: user.email,
-        purpose: "password_reset",
-        days: 1,
-      });
-      const appUrl = getEnv().APP_URL;
-      await notifyCustomer({
-        organisationId: user.organisationId,
-        type: "password_reset",
-        recipient: user.email,
-        subject: "Reset your Rebench password",
-        body: `Hi ${user.name},\n\nReset your Rebench password (link valid 24 hours):\n${appUrl}/reset-password?token=${token}\n\nIf you did not request this, ignore this email.`,
-      });
-    }
-    res.json({ ok: true, message: "If an account exists for that email, a reset link has been sent." });
-  },
-);
+// Authenticated users can rotate their one-time offline recovery codes.
+authRouter.post("/recovery-codes/regenerate", requireAuth, validateBody(z.object({ password: z.string().min(1).max(200) })), async (req: Request, res: Response) => {
+  const db = getDb();
+  const [user] = await db.select().from(users).where(eq(users.id, req.auth!.userId)).limit(1);
+  if (!user || !(await verifyPassword((req.body as {password:string}).password, user.passwordHash))) throw unauthorized("Current password is incorrect");
+  const codes = generateRecoveryCodes();
+  await db.transaction(async (tx) => {
+    await tx.delete(recoveryCodes).where(eq(recoveryCodes.userId, user.id));
+    await tx.insert(recoveryCodes).values(codes.map((code) => ({ userId: user.id, codeHash: recoveryCodeHash(code) })));
+  });
+  await logAudit({ organisationId: user.organisationId, userId: user.id, action: "account.recovery_codes_regenerated", entityType: "user", entityId: user.id, ipAddress: req.ip ?? null });
+  res.json({ recoveryCodes: codes });
+});
 
-// POST /api/auth/reset-password
-authRouter.post(
-  "/reset-password",
-  validateBody(z.object({ token: z.string().min(10), newPassword: z.string().min(8).max(200) })),
-  async (req: Request, res: Response) => {
-    const { token, newPassword } = req.body as { token: string; newPassword: string };
-    const row = await consumeToken(token, "password_reset");
-    if (!row.userId) throw badRequest("Invalid reset link");
-    const db = getDb();
-    const passwordHash = await hashPassword(newPassword);
-    await db.transaction(async (tx) => {
-      await tx.update(authTokens).set({ usedAt: new Date() }).where(eq(authTokens.id, row.id));
-      await tx
-        .update(users)
-        .set({ passwordHash, updatedAt: new Date() })
-        .where(eq(users.id, row.userId!));
-      // Force re-login everywhere after a password reset.
-      await tx.delete(sessions).where(eq(sessions.userId, row.userId!));
-    });
-    res.json({ ok: true });
-  },
-);
+authRouter.post("/recover-password", validateBody(z.object({ email, code: z.string().min(10).max(64), newPassword: z.string().min(8).max(200) })), async (req: Request, res: Response) => {
+  const { email: address, code, newPassword } = req.body as {email:string;code:string;newPassword:string};
+  const db = getDb();
+  const [user] = await db.select().from(users).where(eq(users.email, address.toLowerCase())).limit(1);
+  if (!user || user.disabledAt) throw badRequest("Invalid recovery code or account");
+  const [stored] = await db.select().from(recoveryCodes).where(and(eq(recoveryCodes.userId, user.id), eq(recoveryCodes.codeHash, recoveryCodeHash(code)), isNull(recoveryCodes.usedAt))).limit(1);
+  if (!stored) throw badRequest("Invalid recovery code or account");
+  const passwordHash = await hashPassword(newPassword);
+  await db.transaction(async (tx) => {
+    const used = await tx.update(recoveryCodes).set({ usedAt: new Date() }).where(and(eq(recoveryCodes.id, stored.id), isNull(recoveryCodes.usedAt))).returning();
+    if (!used.length) throw badRequest("Invalid recovery code or account");
+    await tx.update(users).set({ passwordHash, updatedAt: new Date() }).where(eq(users.id, user.id));
+    await tx.delete(sessions).where(eq(sessions.userId, user.id));
+  });
+  await logAudit({ organisationId: user.organisationId, userId: user.id, action: "account.password_recovered", entityType: "user", entityId: user.id, ipAddress: req.ip ?? null });
+  res.json({ ok: true, message: "Password updated. Sign in with your new password." });
+});
 
 // POST /api/auth/invite-info — preview an employee invitation.
 authRouter.post(
@@ -322,7 +306,7 @@ authRouter.post(
     if (existing[0]) throw conflict("An account with this email already exists. Please log in.");
 
     const passwordHash = await hashPassword(body.password);
-    const user = await db.transaction(async (tx) => {
+    const accepted = await db.transaction(async (tx) => {
       const orgRows = await tx
         .select()
         .from(organisations)
@@ -348,8 +332,11 @@ authRouter.post(
           emailVerifiedAt: new Date(),
         })
         .returning();
-      return created;
+      const codes = generateRecoveryCodes();
+      await tx.insert(recoveryCodes).values(codes.map((code) => ({ userId: created.id, codeHash: recoveryCodeHash(code) })));
+      return { user: created, codes };
     });
+    const user = accepted.user;
 
     await logAudit({
       organisationId: user.organisationId,
@@ -362,6 +349,6 @@ authRouter.post(
     const rawToken = generateToken();
     await createSession({ userId: user.id, organisationId: user.organisationId, req, token: rawToken });
     setSessionCookie(res, rawToken);
-    res.status(201).json({ user: publicUser(user) });
+    res.status(201).json({ user: publicUser(user), recoveryCodes: accepted.codes });
   },
 );

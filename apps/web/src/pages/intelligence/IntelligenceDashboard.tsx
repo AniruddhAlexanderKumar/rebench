@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Download, LogOut, Wrench } from "lucide-react";
-import { Button, Card, ErrorBanner, Spinner, StatCard } from "../../components/ui";
+import { Button, Card, ErrorBanner, Field, Input, Spinner, StatCard } from "../../components/ui";
+import { apiPost } from "../../lib/api";
 import { cn } from "../../components/cn";
 import { fmtDate, fmtDateTime, formatINR } from "../../lib/format";
 import {
@@ -111,6 +112,10 @@ export function IntelligenceDashboardPage() {
   const [report, setReport] = useState("full");
   const [format, setFormat] = useState<"csv" | "xlsx">("csv");
   const [exporting, setExporting] = useState(false);
+  const [adminCurrentPassword, setAdminCurrentPassword] = useState("");
+  const [adminNewPassword, setAdminNewPassword] = useState("");
+  const [adminRecoveryCodes, setAdminRecoveryCodes] = useState<string[] | null>(null);
+  const [adminSecurityNotice, setAdminSecurityNotice] = useState<string | null>(null);
 
   const load = useCallback(async (from: string, to: string) => {
     setLoading(true);
@@ -221,6 +226,19 @@ export function IntelligenceDashboardPage() {
 
       <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
         <ErrorBanner message={error} onClose={() => setError(null)} />
+
+        <Card className="mb-4 p-4">
+          <h2 className="font-semibold text-slate-900">Administrator recovery controls</h2>
+          <p className="mt-1 text-sm text-slate-600">Codes and password recovery are available only in this authenticated admin session. Recovery revokes every Intelligence session.</p>
+          {adminSecurityNotice && <p className="mt-2 text-sm text-emerald-700">{adminSecurityNotice}</p>}
+          {adminRecoveryCodes && <pre className="my-3 whitespace-pre-wrap rounded bg-slate-100 p-3 font-mono text-sm">{adminRecoveryCodes.join("\n")}</pre>}
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <Field label="Current admin password"><Input type="password" value={adminCurrentPassword} onChange={(e) => setAdminCurrentPassword(e.target.value)} /></Field>
+            <Button variant="outline" onClick={async () => { try { const result = await apiPost<{recoveryCodes:string[]}>("/api/intelligence/recovery-codes/regenerate", { currentPassword: adminCurrentPassword }); setAdminRecoveryCodes(result.recoveryCodes); setAdminSecurityNotice("New codes generated once; previous codes were invalidated."); } catch (err) { setError(errMsg(err)); } }}>Regenerate codes</Button>
+            <Field label="New password"><Input type="password" minLength={12} value={adminNewPassword} onChange={(e) => setAdminNewPassword(e.target.value)} /></Field>
+            <Button onClick={async () => { try { await apiPost("/api/intelligence/recover-password", { currentPassword: adminCurrentPassword, newPassword: adminNewPassword }); setAdminSecurityNotice("Password changed and all sessions revoked. Please sign in again."); await logout(); } catch (err) { setError(errMsg(err)); } }}>Change password & revoke sessions</Button>
+          </div>
+        </Card>
 
         <Card className="mb-2 flex flex-wrap items-end gap-3 p-4">
           <div>

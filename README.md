@@ -118,7 +118,7 @@ profitability, smart low-stock alerts. No AI features (nothing here needs them).
 retention, MRR/ARR, churn, industry benchmarking (opted-in organisations only, small groups
 suppressed), product-usage and performance signals, CSV/XLSX exports and a full admin audit log.
 It has its own administrator account (provisioned from the `INTELLIGENCE_INITIAL_PASSWORD`
-deployment secret, forced password change on first login, password-only auth with emailed reset links) and is never accessible to
+deployment secret, forced password change on first login, and privileged authenticated recovery) and is never accessible to
 tenant users. See [docs/INTELLIGENCE.md](docs/INTELLIGENCE.md).
 
 ## Tech stack
@@ -205,3 +205,8 @@ Razorpay test mode) is implemented and tested. Deliberately **not** production-c
 SMTP must be configured for real email, SMS/WhatsApp are disabled modules, GST filing/e-invoicing
 is out of scope, multi-branch is basic, and live Razorpay charging needs your merchant account.
 Details and production blockers: [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
+
+
+### Email-optional authentication
+
+SMTP is optional. Employee invitations return a copyable, single-use link that expires after 24 hours; email delivery, when configured, is only an additional notification. Account setup and authenticated code regeneration show ten offline recovery codes once. Store them securely; each code can reset a tenant password once and recovery revokes all tenant sessions. Intelligence administrator recovery is separate and requires an authenticated privileged procedure with the current password.

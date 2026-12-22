@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { closeDb } from "../db/client.js";
+import { closeDb, getDb } from "../db/client.js";
 import {
   loginAgent,
   registerBusiness,
@@ -362,7 +362,7 @@ describe("Rebench core workflow (integration, real PostgreSQL)", () => {
     const techEmail = uniqueEmail("tech");
     const inv = await biz.agent.post("/api/employees/invite").send({ email: techEmail, role: "technician" });
     expect(inv.status).toBe(201);
-    const token = tokenFromOutbox(techEmail, "/accept-invite");
+    const token = new URL(inv.body.inviteUrl).searchParams.get("token")!;
     const acceptAgent = (await import("supertest")).default.agent((await import("./helpers.js")).app);
     const accepted = await acceptAgent.post("/api/auth/accept-invite").send({
       token,
@@ -403,7 +403,7 @@ describe("Rebench core workflow (integration, real PostgreSQL)", () => {
     const recEmail = uniqueEmail("recept");
     const inv = await biz.agent.post("/api/employees/invite").send({ email: recEmail, role: "receptionist" });
     expect(inv.status).toBe(201);
-    const token = tokenFromOutbox(recEmail, "/accept-invite");
+    const token = new URL(inv.body.inviteUrl).searchParams.get("token")!;
     const supertest = (await import("supertest")).default;
     const { app } = await import("./helpers.js");
     const rec = supertest.agent(app);
@@ -423,18 +423,45 @@ describe("Rebench core workflow (integration, real PostgreSQL)", () => {
     expect(badMove.status).toBe(403);
   });
 
-  it("password reset via emailed token works and kills old password", async () => {
-    const fresh = await registerBusiness("resetme");
-    const forgot = await request.post("/api/auth/forgot-password").send({ email: fresh.email });
-    expect(forgot.status).toBe(200);
-    const token = tokenFromOutbox(fresh.email, "/reset-password");
-    const reset = await request.post("/api/auth/reset-password").send({ token, newPassword: "newpassword456" });
+  it("returns 24-hour invitation links, enforces tenant scope, revocation and expiration", async () => {
+    const email = uniqueEmail("invite-controls");
+    const created = await biz.agent.post("/api/employees/invite").send({ email, role: "technician" });
+    expect(created.status).toBe(201);
+    expect(created.body.inviteUrl).toContain("/accept-invite?token=");
+    const token = new URL(created.body.inviteUrl).searchParams.get("token")!;
+    const schema = await import("../db/schema.js");
+    const row = (await getDb().select().from(schema.authTokens).where((await import("drizzle-orm")).eq(schema.authTokens.tokenHash, (await import("../lib/tokens.js")).hashToken(token))))[0];
+    expect(row.expiresAt.getTime() - row.createdAt.getTime()).toBeLessThanOrEqual(24 * 60 * 60 * 1000 + 1000);
+    expect(row.tokenHash).not.toBe(token);
+    expect((await other.agent.post(`/api/employees/invites/${row.id}/revoke`).send({})).status).toBe(404);
+    expect((await biz.agent.post(`/api/employees/invites/${row.id}/revoke`).send({})).status).toBe(200);
+    expect((await request.post("/api/auth/invite-info").send({ token })).status).toBe(400);
+
+    const expired = await biz.agent.post("/api/employees/invite").send({ email: uniqueEmail("expired"), role: "technician" });
+    const expiredToken = new URL(expired.body.inviteUrl).searchParams.get("token")!;
+    const expiredHash = (await import("../lib/tokens.js")).hashToken(expiredToken);
+    await getDb().update(schema.authTokens).set({ expiresAt: new Date(Date.now() - 1000) }).where((await import("drizzle-orm")).eq(schema.authTokens.tokenHash, expiredHash));
+    expect((await request.post("/api/auth/invite-info").send({ token: expiredToken })).status).toBe(400);
+  });
+
+  it("offline recovery code resets password once and kills old sessions", async () => {
+    const email = uniqueEmail("recover");
+    const registered = await request.post("/api/auth/register").send({ businessName: "Recovery Shop", ownerName: "Owner", email, password: "password123" });
+    expect(registered.status).toBe(201);
+    const codes = registered.body.recoveryCodes as string[];
+    expect(codes).toHaveLength(10);
+    const stored = await getDb().select().from((await import("../db/schema.js")).recoveryCodes);
+    expect(stored.some((row) => codes.some((code) => row.codeHash === code))).toBe(false);
+    const [code] = codes;
+    const { app } = await import("./helpers.js");
+    const oldSession = (await import("supertest")).default.agent(app);
+    const logged = await oldSession.post("/api/auth/login").send({ email, password: "password123" });
+    expect(logged.status).toBe(200);
+    const reset = await request.post("/api/auth/recover-password").send({ email, code, newPassword: "newpassword456" });
     expect(reset.status).toBe(200);
-    const oldLogin = await request.post("/api/auth/login").send({ email: fresh.email, password: "password123" });
-    expect(oldLogin.status).toBe(401);
-    const agent = await loginAgent(fresh.email, "newpassword456");
-    const me = await agent.get("/api/auth/me");
-    expect(me.status).toBe(200);
+    expect((await request.post("/api/auth/recover-password").send({ email, code, newPassword: "anotherpass789" })).status).toBe(400);
+    expect((await request.post("/api/auth/login").send({ email, password: "password123" })).status).toBe(401);
+    expect((await request.post("/api/auth/login").send({ email, password: "newpassword456" })).status).toBe(200);
   });
 
   it("processes Razorpay webhook with signature verification and idempotency", async () => {

@@ -22,7 +22,7 @@ function safeUser(u: typeof users.$inferSelect) {
   return rest;
 }
 
-employeesRouter.get("/", requirePermission("employee:manage"), async (req: Request, res: Response) => {
+employeesRouter.get("/", requirePermission("employee:invite"), async (req: Request, res: Response) => {
   const orgId = req.auth!.organisationId;
   const rows = await getDb()
     .select()
@@ -57,7 +57,7 @@ employeesRouter.get("/assignable", requirePermission("ticket:read"), async (req:
   res.json({ employees: rows });
 });
 
-employeesRouter.post("/invite", requirePermission("employee:manage"), validateBody(z.object({
+employeesRouter.post("/invite", requirePermission("employee:invite"), validateBody(z.object({
   email: z.string().trim().email().max(254),
   role: z.enum(ROLES).refine((r) => r !== "owner", "Owners cannot be invited (ownership is set at registration)"),
 })), async (req: Request, res: Response) => {
@@ -84,10 +84,10 @@ employeesRouter.post("/invite", requirePermission("employee:manage"), validateBo
     role: body.role,
     purpose: "invite",
     createdById: req.auth!.userId,
-    days: 7,
+    days: 1,
   });
   const appUrl = getEnv().APP_URL;
-  await notifyCustomer({
+  if (getEnv().SMTP_HOST) await notifyCustomer({
     organisationId: orgId,
     type: "employee_invite",
     recipient: body.email,
@@ -95,7 +95,17 @@ employeesRouter.post("/invite", requirePermission("employee:manage"), validateBo
     body: `Hi,\n\n${req.auth!.name} invited you to join "${org.name}" on Rebench as ${body.role}.\nAccept your invitation (valid 7 days):\n${appUrl}/accept-invite?token=${token}`,
   });
   await logAudit({ organisationId: orgId, userId: req.auth!.userId, action: "employee.invited", entityType: "user", metadata: { email: body.email, role: body.role }, ipAddress: req.ip ?? null });
-  res.status(201).json({ ok: true, message: "Invitation created and emailed" });
+  res.status(201).json({ ok: true, inviteUrl: `${appUrl}/accept-invite?token=${encodeURIComponent(token)}`, expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), emailDelivery: Boolean(getEnv().SMTP_HOST) });
+});
+
+
+employeesRouter.post("/invites/:id/revoke", requirePermission("employee:manage"), async (req: Request, res: Response) => {
+  const db = getDb();
+  const [invite] = await db.select().from(authTokens).where(and(eq(authTokens.id, String(req.params.id)), eq(authTokens.organisationId, req.auth!.organisationId), eq(authTokens.purpose, "invite"), isNull(authTokens.usedAt), isNull(authTokens.revokedAt))).limit(1);
+  if (!invite) throw notFound("Pending invitation not found");
+  await db.update(authTokens).set({ revokedAt: new Date(), usedAt: new Date() }).where(eq(authTokens.id, invite.id));
+  await logAudit({ organisationId: req.auth!.organisationId, userId: req.auth!.userId, action: "employee.invited_revoked", entityType: "auth_token", entityId: invite.id, metadata: { email: invite.email }, ipAddress: req.ip ?? null });
+  res.json({ ok: true });
 });
 
 employeesRouter.patch("/:id/role", requirePermission("employee:manage"), validateBody(z.object({

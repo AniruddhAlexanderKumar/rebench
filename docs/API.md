@@ -24,8 +24,8 @@ All `/api/*` routes except auth entry points, `GET /api/billing/plans`, the Razo
 | POST | `/api/auth/logout` | cookie | Destroy session |
 | GET | `/api/auth/me` | user | User, organisation, current effective plan, usage counters |
 | POST | `/api/auth/verify-email` | – | `{token}` single-use |
-| POST | `/api/auth/forgot-password` | – | Always generic 200; emails a reset link if the account exists |
-| POST | `/api/auth/reset-password` | – | `{token, newPassword}`; revokes all sessions |
+| POST | `/api/auth/recover-password` | – | `{email, code, newPassword}`; single-use offline recovery code, rate-limited, revokes all sessions |
+| POST | `/api/auth/recovery-codes/regenerate` | session + current password | Returns 10 one-time codes; replaces existing codes |
 | POST | `/api/auth/invite-info` | – | Preview an employee invitation by token |
 | POST | `/api/auth/accept-invite` | – | `{token, name, password, phone?}` joins the organisation (plan seat enforced) |
 
@@ -110,7 +110,8 @@ Received → Awaiting Diagnosis and Ready for Collection → Completed (enforced
 |---|---|---|---|
 | GET | `/api/employees` | employee:manage (owner) | Users + pending invites |
 | GET | `/api/employees/assignable` | ticket:read | Minimal staff list for assignment dropdowns |
-| POST | `/api/employees/invite` | employee:manage | `{email, role}` — seat limit (active + pending) enforced |
+| POST | `/api/employees/invite` | employee:invite (owner/manager) | `{email, role}` — returns a one-time copyable URL; expires after 24 hours |
+| POST | `/api/employees/invites/:id/revoke` | employee:manage (owner) | Revokes a pending invitation |
 | PATCH | `/api/employees/:id/role` | employee:manage | Last-owner protection |
 | POST | `/api/employees/:id/disable|enable` | employee:manage | Disable revokes sessions |
 | GET/PATCH | `/api/organisation/settings` | org:settings | Business profile + tax default |
@@ -165,8 +166,8 @@ Data endpoints require the initial password to have been changed. Password-only 
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | POST | `/login` | – (rate-limited + lockout) | `{email,password}` → full session |
-| POST | `/forgot-password` | – (rate-limited) | `{email}` → generic ok; emails a single-use 1 h reset link to the admin |
-| POST | `/reset-password` | reset token | `{token, newPassword}` (≥12 chars); revokes all sessions |
+| POST | `/recovery-codes/regenerate` | authenticated admin + current password | Returns 10 one-time codes; separate Intelligence code store |
+| POST | `/recover-password` | authenticated admin + current password | Privileged password recovery; revokes every Intelligence session and audits the action |
 | POST | `/logout` | intelligence | Destroy session |
 | GET | `/me` | intelligence | Admin flags (`mustChangePassword`, `ready`) |
 | POST | `/change-password` | intelligence | `{currentPassword, newPassword}` (≥12 chars); revokes other sessions |

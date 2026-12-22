@@ -37,14 +37,6 @@ export function intelLogin(email: string, password: string): Promise<{ admin: In
   return intelFetch("/login", { method: "POST", body: JSON.stringify({ email, password }) });
 }
 
-export function intelForgotPassword(email: string): Promise<{ ok: boolean; message: string }> {
-  return intelFetch("/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
-}
-
-export function intelResetPassword(token: string, newPassword: string): Promise<{ ok: boolean }> {
-  return intelFetch("/reset-password", { method: "POST", body: JSON.stringify({ token, newPassword }) });
-}
-
 export function intelLogout(): Promise<{ ok: boolean }> {
   return intelFetch("/logout", { method: "POST", body: JSON.stringify({}) });
 }

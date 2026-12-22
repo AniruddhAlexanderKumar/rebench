@@ -33,6 +33,8 @@ export function SettingsPage() {
   const [branchForm, setBranchForm] = useState({ name: "", address: "" });
   const [analyticsOptIn, setAnalyticsOptIn] = useState(false);
   const [audit, setAudit] = useState<AuditLog[]>([]);
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -281,6 +283,12 @@ export function SettingsPage() {
           </Card>
         </div>
       </div>
+
+      <Card className="mt-5 p-5">
+        <h2 className="font-semibold text-slate-900">Offline recovery codes</h2>
+        <p className="mt-1 text-sm text-slate-600">Regenerate after signing in with your current password. New codes replace all previous codes and are shown once; store them offline.</p>
+        {recoveryCodes ? <pre className="my-3 whitespace-pre-wrap rounded-lg bg-slate-100 p-4 font-mono text-sm">{recoveryCodes.join("\n")}</pre> : <div className="mt-3 flex flex-wrap items-end gap-3"><Field label="Current password"><Input type="password" autoComplete="current-password" value={recoveryPassword} onChange={(e) => setRecoveryPassword(e.target.value)} /></Field><Button onClick={async () => { try { const result = await apiPost<{recoveryCodes:string[]}>("/api/auth/recovery-codes/regenerate", { password: recoveryPassword }); setRecoveryCodes(result.recoveryCodes); setRecoveryPassword(""); } catch (err) { setError(err instanceof Error ? err.message : "Could not regenerate codes."); } }}>Regenerate codes</Button></div>}
+      </Card>
 
       {can("audit:read") && audit.length > 0 && (
         <Card className="mt-5 overflow-x-auto p-0">

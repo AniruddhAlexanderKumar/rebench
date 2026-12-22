@@ -154,40 +154,20 @@ describe("rebench intelligence", () => {
     expect(xlsx.headers["content-type"]).toContain("spreadsheetml");
   });
 
-  it("supports secure password recovery via reset link", async () => {
-    const agent = supertest.agent(app);
-    // Generic response whether or not the account exists.
-    const forgotAdmin = await agent.post("/api/intelligence/forgot-password").send({ email: ADMIN_EMAIL });
-    expect(forgotAdmin.status).toBe(200);
-    expect(forgotAdmin.body.ok).toBe(true);
-    const forgotGhost = await agent.post("/api/intelligence/forgot-password").send({ email: "ghost@example.com" });
-    expect(forgotGhost.status).toBe(200);
-    expect(forgotGhost.body.ok).toBe(true);
+  it("requires privileged authenticated admin recovery and revokes sessions", async () => {
+    const unauth = supertest.agent(app);
+    expect((await unauth.post("/api/intelligence/recovery-codes/regenerate").send({ currentPassword: adminPassword })).status).toBe(401);
+    expect((await unauth.post("/api/intelligence/recover-password").send({ currentPassword: adminPassword, newPassword: RESET_PASSWORD })).status).toBe(401);
 
-    const badReset = await agent.post("/api/intelligence/reset-password").send({ token: "bogus-token-value-123456", newPassword: RESET_PASSWORD });
-    expect(badReset.status).toBe(400);
-
-    // Seed a known single-use token hash (the emailed link carries the plaintext).
-    const token = "test-reset-token-0123456789abcdef";
-    await getDb()
-      .update(intelligenceAdmins)
-      .set({ passwordResetTokenHash: hashToken(token), passwordResetExpiresAt: new Date(Date.now() + 60 * 60 * 1000) })
-      .where(eq(intelligenceAdmins.email, ADMIN_EMAIL));
-
-    const reset = await agent.post("/api/intelligence/reset-password").send({ token, newPassword: RESET_PASSWORD });
-    expect(reset.status).toBe(200);
-
-    // Token is single-use.
-    const reuse = await agent.post("/api/intelligence/reset-password").send({ token, newPassword: RESET_PASSWORD });
-    expect(reuse.status).toBe(400);
-
-    // Old password rejected, new password works; existing sessions revoked.
-    expect((await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: NEW_PASSWORD })).status).toBe(401);
+    const codes = await readyAgent.post("/api/intelligence/recovery-codes/regenerate").send({ currentPassword: adminPassword });
+    expect(codes.status).toBe(200);
+    expect(codes.body.recoveryCodes).toHaveLength(10);
+    const recovery = await readyAgent.post("/api/intelligence/recover-password").send({ currentPassword: adminPassword, newPassword: RESET_PASSWORD });
+    expect(recovery.status).toBe(200);
+    expect((await readyAgent.get(`/api/intelligence/dashboard?${rangeQuery()}`)).status).toBe(401);
     adminPassword = RESET_PASSWORD;
     const freshAgent = supertest.agent(app);
-    const relogin = await freshAgent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: RESET_PASSWORD });
-    expect(relogin.status).toBe(200);
-    expect((await readyAgent.get(`/api/intelligence/dashboard?${rangeQuery()}`)).status).toBe(401);
+    expect((await freshAgent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: RESET_PASSWORD })).status).toBe(200);
     readyAgent = freshAgent;
   });
 
