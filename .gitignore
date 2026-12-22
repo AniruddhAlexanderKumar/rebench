@@ -12,3 +12,4 @@ apps/api/outbox/
 data/
 .DS_Store
 .vite/
+.neon

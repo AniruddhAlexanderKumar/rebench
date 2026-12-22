@@ -7,6 +7,12 @@ const envSchema = z.object({
   DATABASE_URL: z
     .string()
     .min(1, "DATABASE_URL is required (e.g. postgresql://user:pass@localhost:5432/rebench)"),
+  /**
+   * Direct (unpooled) Neon connection string, used for migrations.
+   * The app itself uses the pooled DATABASE_URL. Optional — migrations fall
+   * back to DATABASE_URL when unset (e.g. local Docker Postgres).
+   */
+  DATABASE_URL_UNPOOLED: z.string().min(1).optional(),
   RUN_MIGRATIONS: z
     .enum(["true", "false"])
     .default("false")
