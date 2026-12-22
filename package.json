@@ -1,0 +1,27 @@
+{
+  "name": "rebench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Rebench — Repair. Track. Grow. Electronics repair business management SaaS.",
+  "workspaces": [
+    "apps/api",
+    "apps/web",
+    "packages/shared"
+  ],
+  "scripts": {
+    "build:shared": "npm run build -w @rebench/shared",
+    "build": "npm run build:shared && npm run build -w @rebench/api && npm run build -w @rebench/web",
+    "dev": "npm run build:shared && concurrently -k -n api,web -c blue,green \"npm run dev -w @rebench/api\" \"npm run dev -w @rebench/web\"",
+    "test": "npm run build:shared && npm run test -w @rebench/api && npm run test -w @rebench/shared",
+    "demo": "node tests/demo-workflow.mjs",
+    "db:generate": "npm run db:generate -w @rebench/api",
+    "db:migrate": "npm run db:migrate -w @rebench/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

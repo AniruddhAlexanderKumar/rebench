@@ -1,0 +1,55 @@
+# Local development stack: PostgreSQL + API + Web
+# Usage: cp .env.example apps/api/.env  (adjust DATABASE_URL host to `postgres`)
+#        docker compose up --build
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rebench
+      POSTGRES_PASSWORD: rebench_dev_password
+      POSTGRES_DB: rebench
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rebench -d rebench"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      HOST: 0.0.0.0
+      DATABASE_URL: postgresql://rebench:rebench_dev_password@postgres:5432/rebench
+      RUN_MIGRATIONS: "true"
+      WEB_ORIGIN: http://localhost:5173
+      APP_URL: http://localhost:5173
+      ALLOW_DEV_PLAN_ACTIVATION: "false"
+    ports:
+      - "4000:4000"
+    volumes:
+      - uploads:/app/apps/api/uploads
+      - outbox:/app/apps/api/outbox
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    depends_on:
+      - api
+    ports:
+      - "5173:4173"
+
+volumes:
+  pgdata:
+  uploads:
+  outbox:

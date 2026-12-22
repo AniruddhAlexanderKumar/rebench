@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+.env
+.env.local
+*.log
+coverage/
+playwright-report/
+test-results/
+apps/api/uploads/
+apps/api/outbox/
+data/
+.DS_Store
+.vite/
