@@ -18,7 +18,9 @@ For production hosts, prefer a managed database (below) and set `DATABASE_URL` a
 
 ### Frontend (Vercel or any static host)
 - Build: `npm install && npm run build` from `apps/web` (workspace root also works: `npm run build -w @rebench/web`).
-- Output: `apps/web/dist`. `apps/web/vercel.json` already handles SPA routing for Vercel.
+- Output: `apps/web/dist`. The repo-root `vercel.json` handles SPA routing for Vercel (the Vercel
+  project `rebench-ak` is configured with root directory = repo root, install `npm install`,
+  build `npm run build:shared && npm run build -w @rebench/web`, output `apps/web/dist`).
 - Env: `VITE_API_URL=https://<your-api-domain>` if the API is on a different origin;
   otherwise serve the frontend behind the same origin/proxy as the API and `/api` just works.
 - Note: `VITE_*` values are baked in at build time.
