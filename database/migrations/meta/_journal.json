@@ -15,6 +15,13 @@
       "when": 1797945905779,
       "tag": "0001_mysterious_loki",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797950163191,
+      "tag": "0002_remove_intelligence_mfa",
+      "breakpoints": true
     }
   ]
 }

@@ -7,7 +7,6 @@
 export interface IntelAdmin {
   email: string;
   mustChangePassword: boolean;
-  mfaEnabled: boolean;
   ready: boolean;
   lastLoginAt?: string | null;
 }
@@ -34,12 +33,16 @@ export function intelMe(): Promise<{ admin: IntelAdmin }> {
   return intelFetch("/me");
 }
 
-export function intelLogin(email: string, password: string): Promise<{ requiresMfa: boolean; preAuthToken?: string; admin?: IntelAdmin }> {
+export function intelLogin(email: string, password: string): Promise<{ admin: IntelAdmin }> {
   return intelFetch("/login", { method: "POST", body: JSON.stringify({ email, password }) });
 }
 
-export function intelMfaVerify(preAuthToken: string, code: string): Promise<{ admin: IntelAdmin }> {
-  return intelFetch("/mfa/verify", { method: "POST", body: JSON.stringify({ preAuthToken, code }) });
+export function intelForgotPassword(email: string): Promise<{ ok: boolean; message: string }> {
+  return intelFetch("/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
+}
+
+export function intelResetPassword(token: string, newPassword: string): Promise<{ ok: boolean }> {
+  return intelFetch("/reset-password", { method: "POST", body: JSON.stringify({ token, newPassword }) });
 }
 
 export function intelLogout(): Promise<{ ok: boolean }> {
@@ -48,14 +51,6 @@ export function intelLogout(): Promise<{ ok: boolean }> {
 
 export function intelChangePassword(currentPassword: string, newPassword: string): Promise<{ admin: IntelAdmin }> {
   return intelFetch("/change-password", { method: "POST", body: JSON.stringify({ currentPassword, newPassword }) });
-}
-
-export function intelMfaSetup(): Promise<{ secret: string; otpauthUrl: string }> {
-  return intelFetch("/mfa/setup", { method: "POST", body: JSON.stringify({}) });
-}
-
-export function intelMfaVerifySetup(code: string): Promise<{ admin: IntelAdmin }> {
-  return intelFetch("/mfa/verify-setup", { method: "POST", body: JSON.stringify({ code }) });
 }
 
 export function intelDashboard(from: string, to: string): Promise<IntelStats> {

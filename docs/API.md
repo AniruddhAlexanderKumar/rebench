@@ -158,18 +158,18 @@ See docs/BILLING.md for the full Razorpay test-mode runbook.
 
 ## Rebench Intelligence (private — dedicated admin auth, not tenant sessions)
 
-Base: `/api/intelligence`. Cookie: `rebench_intel_session` (8 h full sessions; 5 min MFA-pending).
-Data endpoints require password changed **and** TOTP enrolled. See docs/INTELLIGENCE.md.
+Base: `/api/intelligence`. Cookie: `rebench_intel_session` (8 h full sessions).
+Data endpoints require the initial password to have been changed. Password-only auth
+(no 2FA). See docs/INTELLIGENCE.md.
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| POST | `/login` | – (rate-limited + lockout) | `{email,password}` → full session, or `{requiresMfa, preAuthToken}` |
-| POST | `/mfa/verify` | pre-auth token | `{preAuthToken, code}` → full session |
+| POST | `/login` | – (rate-limited + lockout) | `{email,password}` → full session |
+| POST | `/forgot-password` | – (rate-limited) | `{email}` → generic ok; emails a single-use 1 h reset link to the admin |
+| POST | `/reset-password` | reset token | `{token, newPassword}` (≥12 chars); revokes all sessions |
 | POST | `/logout` | intelligence | Destroy session |
-| GET | `/me` | intelligence | Admin flags (`mustChangePassword`, `mfaEnabled`, `ready`) |
+| GET | `/me` | intelligence | Admin flags (`mustChangePassword`, `ready`) |
 | POST | `/change-password` | intelligence | `{currentPassword, newPassword}` (≥12 chars); revokes other sessions |
-| POST | `/mfa/setup` | intelligence | Returns `{secret, otpauthUrl}` for enrolment |
-| POST | `/mfa/verify-setup` | intelligence | `{code}` confirms enrolment |
 | GET | `/dashboard?from=&to=` | intelligence (ready) | Aggregated platform/commercial/industry/product stats + trends + previous-period comparison |
 | GET | `/audit-logs?limit=` | intelligence (ready) | Administrator audit trail |
 | GET | `/export?format=csv\|xlsx&report=full\|platform\|commercial\|industry\|product&from=&to=` | intelligence (ready) | Aggregated export (no identifiers; small groups suppressed); audit-logged |

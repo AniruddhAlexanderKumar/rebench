@@ -51,7 +51,7 @@ const envSchema = z.object({
    * Rebench Intelligence (private platform-admin area). The single authorised
    * administrator is provisioned on first use from INTELLIGENCE_INITIAL_PASSWORD
    * (deployment secret — never commit a real value) and forced to change it
-   * plus enrol TOTP 2FA on first login.
+   * on first login.
    */
   INTELLIGENCE_ADMIN_EMAIL: z.string().trim().email().default("kaniruddh14962@gmail.com"),
   INTELLIGENCE_INITIAL_PASSWORD: z.string().min(8).optional(),

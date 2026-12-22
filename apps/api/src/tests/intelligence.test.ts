@@ -2,12 +2,16 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import supertest from "supertest";
 import { app, registerBusiness, resetDb, uniqueEmail } from "./helpers.js";
 import { closeDb } from "../db/client.js";
-import { totpCode } from "../lib/totp.js";
+import { getDb } from "../db/client.js";
+import { intelligenceAdmins } from "../db/schema.js";
+import { hashToken } from "../lib/tokens.js";
+import { eq } from "drizzle-orm";
 
 /**
  * Rebench Intelligence admin tests. The admin is provisioned from the
  * INTELLIGENCE_INITIAL_PASSWORD test env var (see vitest.config.ts) and must
- * change password + enrol TOTP before any dashboard data is served.
+ * change password before any dashboard data is served. Password-only
+ * authentication (no 2FA); recovery uses emailed single-use reset links.
  * Tests in this file run sequentially against shared admin state.
  */
 const ADMIN_EMAIL = "kaniruddh14962@gmail.com";
@@ -16,7 +20,8 @@ const NEW_PASSWORD = "intelligence-test-new-password-123";
 
 type Agent = ReturnType<typeof supertest.agent>;
 let readyAgent: Agent;
-let mfaSecret = "";
+let adminPassword = NEW_PASSWORD;
+const RESET_PASSWORD = "intelligence-test-reset-password-456";
 
 function rangeQuery(): string {
   const to = new Date();
@@ -45,18 +50,18 @@ describe("rebench intelligence", () => {
     expect(wrongPassword.status).toBe(401);
   });
 
-  it("provisions from env and forces password change + MFA enrolment before data access", async () => {
+  it("provisions from env and forces password change before data access", async () => {
     const agent = supertest.agent(app);
     const login = await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: INITIAL_PASSWORD });
     expect(login.status).toBe(200);
     expect(login.body.admin.mustChangePassword).toBe(true);
-    expect(login.body.admin.mfaEnabled).toBe(false);
+    expect(login.body.admin.mfaEnabled).toBeUndefined();
+    expect(login.body.ready).toBeUndefined();
 
     const blocked1 = await agent.get(`/api/intelligence/dashboard?${rangeQuery()}`);
     expect(blocked1.status).toBe(403);
     expect(blocked1.body.error.code).toBe("intelligence_password_change_required");
 
-    expect((await agent.post("/api/intelligence/mfa/setup").send({})).status).toBe(403);
 
     const badChange = await agent
       .post("/api/intelligence/change-password")
@@ -69,22 +74,12 @@ describe("rebench intelligence", () => {
     expect(changed.status).toBe(200);
     expect(changed.body.admin.mustChangePassword).toBe(false);
 
-    const blocked2 = await agent.get(`/api/intelligence/dashboard?${rangeQuery()}`);
-    expect(blocked2.status).toBe(403);
-    expect(blocked2.body.error.code).toBe("intelligence_mfa_setup_required");
-
-    const setup = await agent.post("/api/intelligence/mfa/setup").send({});
-    expect(setup.status).toBe(200);
-    mfaSecret = setup.body.secret as string;
-    expect(String(setup.body.otpauthUrl)).toContain("otpauth://totp/");
-
-    const badCode = await agent.post("/api/intelligence/mfa/verify-setup").send({ code: "000000" });
-    expect(badCode.status).toBe(401);
-
-    const verified = await agent.post("/api/intelligence/mfa/verify-setup").send({ code: totpCode(mfaSecret) });
-    expect(verified.status).toBe(200);
-    expect(verified.body.admin.mfaEnabled).toBe(true);
-    expect(verified.body.admin.ready).toBe(true);
+    // Password-only: dashboard unlocks immediately after the forced change,
+    // and the old MFA endpoints no longer exist.
+    expect(changed.body.admin.ready).toBe(true);
+    expect((await agent.post("/api/intelligence/mfa/setup").send({})).status).toBe(404);
+    expect((await agent.post("/api/intelligence/mfa/verify").send({ preAuthToken: "x".repeat(20), code: "123456" })).status).toBe(404);
+    expect((await agent.post("/api/intelligence/mfa/verify-setup").send({ code: "123456" })).status).toBe(404);
 
     readyAgent = agent;
     const dash = await agent.get(`/api/intelligence/dashboard?${rangeQuery()}`);
@@ -97,24 +92,13 @@ describe("rebench intelligence", () => {
     expect(dash.body.product.feedback.collected).toBe(false);
   });
 
-  it("requires TOTP on subsequent logins", async () => {
+  it("logs in with password only on subsequent logins", async () => {
     const agent = supertest.agent(app);
     const login = await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: NEW_PASSWORD });
     expect(login.status).toBe(200);
-    expect(login.body.requiresMfa).toBe(true);
-    expect(typeof login.body.preAuthToken).toBe("string");
-
-    // The pending token alone must not unlock data endpoints.
-    expect((await agent.get(`/api/intelligence/dashboard?${rangeQuery()}`)).status).toBe(401);
-
-    const bad = await agent.post("/api/intelligence/mfa/verify").send({ preAuthToken: login.body.preAuthToken, code: "000000" });
-    expect(bad.status).toBe(401);
-
-    const good = await agent.post("/api/intelligence/mfa/verify").send({ preAuthToken: login.body.preAuthToken, code: totpCode(mfaSecret) });
-    expect(good.status).toBe(200);
-    expect(good.body.admin.ready).toBe(true);
+    expect(login.body.requiresMfa).toBeUndefined();
+    expect(login.body.admin.ready).toBe(true);
     expect((await agent.get(`/api/intelligence/dashboard?${rangeQuery()}`)).status).toBe(200);
-
     readyAgent = agent;
   });
 
@@ -170,13 +154,50 @@ describe("rebench intelligence", () => {
     expect(xlsx.headers["content-type"]).toContain("spreadsheetml");
   });
 
+  it("supports secure password recovery via reset link", async () => {
+    const agent = supertest.agent(app);
+    // Generic response whether or not the account exists.
+    const forgotAdmin = await agent.post("/api/intelligence/forgot-password").send({ email: ADMIN_EMAIL });
+    expect(forgotAdmin.status).toBe(200);
+    expect(forgotAdmin.body.ok).toBe(true);
+    const forgotGhost = await agent.post("/api/intelligence/forgot-password").send({ email: "ghost@example.com" });
+    expect(forgotGhost.status).toBe(200);
+    expect(forgotGhost.body.ok).toBe(true);
+
+    const badReset = await agent.post("/api/intelligence/reset-password").send({ token: "bogus-token-value-123456", newPassword: RESET_PASSWORD });
+    expect(badReset.status).toBe(400);
+
+    // Seed a known single-use token hash (the emailed link carries the plaintext).
+    const token = "test-reset-token-0123456789abcdef";
+    await getDb()
+      .update(intelligenceAdmins)
+      .set({ passwordResetTokenHash: hashToken(token), passwordResetExpiresAt: new Date(Date.now() + 60 * 60 * 1000) })
+      .where(eq(intelligenceAdmins.email, ADMIN_EMAIL));
+
+    const reset = await agent.post("/api/intelligence/reset-password").send({ token, newPassword: RESET_PASSWORD });
+    expect(reset.status).toBe(200);
+
+    // Token is single-use.
+    const reuse = await agent.post("/api/intelligence/reset-password").send({ token, newPassword: RESET_PASSWORD });
+    expect(reuse.status).toBe(400);
+
+    // Old password rejected, new password works; existing sessions revoked.
+    expect((await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: NEW_PASSWORD })).status).toBe(401);
+    adminPassword = RESET_PASSWORD;
+    const freshAgent = supertest.agent(app);
+    const relogin = await freshAgent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: RESET_PASSWORD });
+    expect(relogin.status).toBe(200);
+    expect((await readyAgent.get(`/api/intelligence/dashboard?${rangeQuery()}`)).status).toBe(401);
+    readyAgent = freshAgent;
+  });
+
   it("locks the admin account after repeated failed logins", async () => {
     const agent = supertest.agent(app);
     for (let i = 0; i < 5; i++) {
       const res = await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: "wrong-password" });
       expect(res.status).toBe(401);
     }
-    const locked = await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: NEW_PASSWORD });
+    const locked = await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: adminPassword });
     expect(locked.status).toBe(429);
     expect(locked.body.error.code).toBe("intelligence_locked");
   });

@@ -15,8 +15,8 @@ export function intelligenceAdminEmail(): string {
  * Provision the single Intelligence administrator on first use.
  * The initial password comes ONLY from the INTELLIGENCE_INITIAL_PASSWORD
  * deployment secret; if it is unset and no admin exists, Intelligence login
- * reports "not configured". The admin is forced to change the password and
- * enrol TOTP 2FA before any dashboard data is accessible.
+ * reports "not configured". The admin is forced to change the password
+ * before any dashboard data is accessible.
  */
 export async function ensureIntelligenceAdmin(): Promise<IntelligenceAdmin | null> {
   const email = intelligenceAdminEmail();
@@ -37,7 +37,6 @@ export async function ensureIntelligenceAdmin(): Promise<IntelligenceAdmin | nul
       email,
       passwordHash: await hashPassword(initialPassword),
       mustChangePassword: true,
-      mfaEnabled: false,
     })
     .returning()
     .catch(() => []);

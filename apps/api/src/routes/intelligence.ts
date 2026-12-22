@@ -10,7 +10,7 @@ import {
   intelligenceSessions,
   type intelligenceAdmins as adminsTable,
 } from "../db/schema.js";
-import { ApiError, badRequest, forbidden, unauthorized } from "../lib/errors.js";
+import { ApiError, badRequest, unauthorized } from "../lib/errors.js";
 import {
   ensureIntelligenceAdmin,
   intelligenceAdminEmail,
@@ -18,7 +18,7 @@ import {
   type IntelligenceAdmin,
 } from "../lib/intelligence.js";
 import { hashPassword, verifyPassword } from "../lib/passwords.js";
-import { generateTotpSecret, otpauthUrl, verifyTotp } from "../lib/totp.js";
+import { sendEmail } from "../lib/mailer.js";
 import { generateToken, hashToken } from "../lib/tokens.js";
 import { parseCookies } from "../middleware/auth.js";
 import { validateBody } from "../middleware/validate.js";
@@ -33,14 +33,15 @@ import {
 /**
  * Rebench Intelligence — private platform-admin API.
  * Entirely separate from tenant auth: its own admin table, its own cookie
- * (`rebench_intel_session`, scoped to /api/intelligence), TOTP 2FA, forced
- * password change on first login, lockout + rate limiting, and audit logs.
+ * (`rebench_intel_session`, scoped to /api/intelligence), forced
+ * password change on first login, lockout + rate limiting, password recovery,
+ * and audit logs.
  * Normal Rebench sessions are never accepted here (and vice versa).
  */
 
 const COOKIE_NAME = "rebench_intel_session";
 const FULL_SESSION_MS = 8 * 60 * 60 * 1000;
-const MFA_PENDING_MS = 5 * 60 * 1000;
+const RESET_TTL_MS = 60 * 60 * 1000;
 const LOCK_MS = 15 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 5;
 
@@ -71,15 +72,13 @@ function publicAdmin(admin: AdminRow) {
   return {
     email: admin.email,
     mustChangePassword: admin.mustChangePassword,
-    mfaEnabled: admin.mfaEnabled,
-    ready: !admin.mustChangePassword && admin.mfaEnabled,
+    ready: !admin.mustChangePassword,
     lastLoginAt: admin.lastLoginAt,
   };
 }
 
 async function createIntelSession(
   adminId: string,
-  scope: "full" | "mfa_pending",
   req: Request,
   maxAgeMs: number,
 ): Promise<string> {
@@ -87,7 +86,6 @@ async function createIntelSession(
   await getDb().insert(intelligenceSessions).values({
     adminId,
     tokenHash: hashToken(token),
-    scope,
     expiresAt: new Date(Date.now() + maxAgeMs),
     ipAddress: req.ip ?? null,
     userAgent: req.headers["user-agent"] ?? null,
@@ -97,7 +95,6 @@ async function createIntelSession(
 
 async function resolveIntelSession(
   req: Request,
-  scope: "full" | "mfa_pending",
 ): Promise<{ admin: AdminRow; sessionId: string } | null> {
   const token = parseCookies(req)[COOKIE_NAME];
   if (!token) return null;
@@ -108,7 +105,6 @@ async function resolveIntelSession(
     .where(eq(intelligenceSessions.tokenHash, hashToken(token)))
     .limit(1);
   if (!row) return null;
-  if (row.session.scope !== scope) return null;
   if (row.session.expiresAt.getTime() < Date.now()) return null;
   await getDb()
     .update(intelligenceSessions)
@@ -120,7 +116,7 @@ async function resolveIntelSession(
 /** Any full Intelligence session (pre-ready steps are allowed). */
 async function requireIntelFull(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
-    const resolved = await resolveIntelSession(req, "full");
+    const resolved = await resolveIntelSession(req);
     if (!resolved) throw unauthorized("Intelligence session required");
     req.intelAdmin = resolved.admin;
     req.intelSessionId = resolved.sessionId;
@@ -130,18 +126,15 @@ async function requireIntelFull(req: Request, _res: Response, next: NextFunction
   }
 }
 
-/** Full session + password changed + MFA enrolled — required for all data. */
+/** Full session + initial password changed — required for all data. */
 async function requireIntelReady(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
-    const resolved = await resolveIntelSession(req, "full");
+    const resolved = await resolveIntelSession(req);
     if (!resolved) throw unauthorized("Intelligence session required");
     req.intelAdmin = resolved.admin;
     req.intelSessionId = resolved.sessionId;
     if (resolved.admin.mustChangePassword) {
       throw new ApiError(403, "intelligence_password_change_required", "You must change the initial password before continuing.");
-    }
-    if (!resolved.admin.mfaEnabled) {
-      throw new ApiError(403, "intelligence_mfa_setup_required", "Two-factor authentication must be set up before accessing Intelligence data.");
     }
     next();
   } catch (err) {
@@ -153,15 +146,15 @@ const loginSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string().min(1).max(200),
 });
-const mfaVerifySchema = z.object({
-  preAuthToken: z.string().min(10).max(300),
-  code: z.string().trim().min(6).max(12),
+const forgotPasswordSchema = z.object({ email: z.string().trim().email().max(254) });
+const resetPasswordSchema = z.object({
+  token: z.string().min(10).max(300),
+  newPassword: z.string().min(12).max(200),
 });
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(200),
   newPassword: z.string().min(12).max(200),
 });
-const mfaCodeSchema = z.object({ code: z.string().trim().min(6).max(12) });
 
 const testMode = () => getEnv().NODE_ENV === "test";
 const loginLimiter = rateLimit({
@@ -170,13 +163,6 @@ const loginLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: { code: "rate_limited", message: "Too many Intelligence login attempts. Try again later." } },
-});
-const mfaLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: testMode() ? 10000 : 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: { code: "rate_limited", message: "Too many verification attempts. Try again later." } },
 });
 
 export const intelligenceRouter = Router();
@@ -220,41 +206,60 @@ intelligenceRouter.post("/login", loginLimiter, validateBody(loginSchema), async
     .set({ failedAttempts: 0, lockedUntil: null, lastLoginAt: new Date(), updatedAt: new Date() })
     .where(eq(intelligenceAdmins.id, admin.id));
 
-  if (admin.mfaEnabled && !admin.mustChangePassword) {
-    const preAuthToken = await createIntelSession(admin.id, "mfa_pending", req, MFA_PENDING_MS);
-    await logIntelligenceAudit(admin.id, "login_password_verified_mfa_pending", req);
-    res.json({ requiresMfa: true, preAuthToken });
-    return;
-  }
-
-  const token = await createIntelSession(admin.id, "full", req, FULL_SESSION_MS);
+  const token = await createIntelSession(admin.id, req, FULL_SESSION_MS);
   res.cookie(COOKIE_NAME, token, cookieOptions(FULL_SESSION_MS));
   await logIntelligenceAudit(admin.id, "login_success", req);
-  res.json({ requiresMfa: false, admin: publicAdmin({ ...admin, lastLoginAt: new Date() }) });
+  res.json({ admin: publicAdmin({ ...admin, lastLoginAt: new Date() }) });
 });
 
-intelligenceRouter.post("/mfa/verify", mfaLimiter, validateBody(mfaVerifySchema), async (req: Request, res: Response) => {
-  const body = req.body as z.infer<typeof mfaVerifySchema>;
+intelligenceRouter.post("/forgot-password", loginLimiter, validateBody(forgotPasswordSchema), async (req: Request, res: Response) => {
+  const body = req.body as z.infer<typeof forgotPasswordSchema>;
+  const email = body.email.toLowerCase();
+  const admin = await ensureIntelligenceAdmin();
+  if (admin && email === admin.email) {
+    const token = generateToken(32);
+    await getDb()
+      .update(intelligenceAdmins)
+      .set({ passwordResetTokenHash: hashToken(token), passwordResetExpiresAt: new Date(Date.now() + RESET_TTL_MS), updatedAt: new Date() })
+      .where(eq(intelligenceAdmins.id, admin.id));
+    const appUrl = getEnv().APP_URL;
+    await sendEmail({
+      to: admin.email,
+      subject: "Reset your Rebench Intelligence password",
+      text: `Reset your Rebench Intelligence administrator password (link valid 1 hour):\n${appUrl}/intelligence/reset-password?token=${token}\n\nIf you did not request this, ignore this email.`,
+    });
+    await logIntelligenceAudit(admin.id, "password_reset_requested", req);
+  }
+  res.json({ ok: true, message: "If an account exists for that email, a reset link has been sent." });
+});
+
+intelligenceRouter.post("/reset-password", loginLimiter, validateBody(resetPasswordSchema), async (req: Request, res: Response) => {
+  const body = req.body as z.infer<typeof resetPasswordSchema>;
   const db = getDb();
-  const [row] = await db
-    .select({ session: intelligenceSessions, admin: intelligenceAdmins })
-    .from(intelligenceSessions)
-    .innerJoin(intelligenceAdmins, eq(intelligenceSessions.adminId, intelligenceAdmins.id))
-    .where(eq(intelligenceSessions.tokenHash, hashToken(body.preAuthToken)))
+  const [admin] = await db
+    .select()
+    .from(intelligenceAdmins)
+    .where(eq(intelligenceAdmins.passwordResetTokenHash, hashToken(body.token)))
     .limit(1);
-  if (!row || row.session.scope !== "mfa_pending" || row.session.expiresAt.getTime() < Date.now()) {
-    throw unauthorized("Verification session expired. Please log in again.");
+  if (!admin || !admin.passwordResetExpiresAt || admin.passwordResetExpiresAt.getTime() < Date.now()) {
+    throw badRequest("Invalid or expired reset link");
   }
-  const admin = row.admin;
-  if (!admin.mfaSecret || !verifyTotp(admin.mfaSecret, body.code)) {
-    await logIntelligenceAudit(admin.id, "mfa_verification_failed", req);
-    throw unauthorized("Invalid verification code");
-  }
-  await db.delete(intelligenceSessions).where(eq(intelligenceSessions.id, row.session.id));
-  const token = await createIntelSession(admin.id, "full", req, FULL_SESSION_MS);
-  res.cookie(COOKIE_NAME, token, cookieOptions(FULL_SESSION_MS));
-  await logIntelligenceAudit(admin.id, "login_success_mfa", req);
-  res.json({ admin: publicAdmin(admin) });
+  await db
+    .update(intelligenceAdmins)
+    .set({
+      passwordHash: await hashPassword(body.newPassword),
+      mustChangePassword: false,
+      passwordResetTokenHash: null,
+      passwordResetExpiresAt: null,
+      failedAttempts: 0,
+      lockedUntil: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(intelligenceAdmins.id, admin.id));
+  // Force re-login everywhere after a password reset.
+  await db.delete(intelligenceSessions).where(eq(intelligenceSessions.adminId, admin.id));
+  await logIntelligenceAudit(admin.id, "password_reset_completed", req);
+  res.json({ ok: true });
 });
 
 intelligenceRouter.post("/logout", async (req: Request, res: Response) => {
@@ -287,40 +292,9 @@ intelligenceRouter.post("/change-password", requireIntelFull, validateBody(chang
   // Revoke any other Intelligence sessions after a credential change.
   await getDb().delete(intelligenceSessions).where(eq(intelligenceSessions.adminId, admin.id));
   // Re-issue the current session so the admin stays signed in.
-  const token = await createIntelSession(admin.id, "full", req, FULL_SESSION_MS);
+  const token = await createIntelSession(admin.id, req, FULL_SESSION_MS);
   res.cookie(COOKIE_NAME, token, cookieOptions(FULL_SESSION_MS));
   await logIntelligenceAudit(admin.id, "password_changed", req);
-  res.json({ admin: publicAdmin(updated) });
-});
-
-intelligenceRouter.post("/mfa/setup", requireIntelFull, async (req: Request, res: Response) => {
-  const admin = req.intelAdmin!;
-  if (admin.mustChangePassword) {
-    throw forbidden("Change the initial password before setting up two-factor authentication.");
-  }
-  const secret = generateTotpSecret();
-  await getDb()
-    .update(intelligenceAdmins)
-    .set({ mfaPendingSecret: secret, updatedAt: new Date() })
-    .where(eq(intelligenceAdmins.id, admin.id));
-  await logIntelligenceAudit(admin.id, "mfa_setup_started", req);
-  res.json({ secret, otpauthUrl: otpauthUrl(secret, admin.email) });
-});
-
-intelligenceRouter.post("/mfa/verify-setup", mfaLimiter, requireIntelFull, validateBody(mfaCodeSchema), async (req: Request, res: Response) => {
-  const body = req.body as z.infer<typeof mfaCodeSchema>;
-  const admin = req.intelAdmin!;
-  if (!admin.mfaPendingSecret) throw badRequest("No pending two-factor setup. Start setup again.");
-  if (!verifyTotp(admin.mfaPendingSecret, body.code)) {
-    await logIntelligenceAudit(admin.id, "mfa_setup_verification_failed", req);
-    throw unauthorized("Invalid verification code");
-  }
-  const [updated] = await getDb()
-    .update(intelligenceAdmins)
-    .set({ mfaSecret: admin.mfaPendingSecret, mfaPendingSecret: null, mfaEnabled: true, updatedAt: new Date() })
-    .where(eq(intelligenceAdmins.id, admin.id))
-    .returning();
-  await logIntelligenceAudit(admin.id, "mfa_setup_completed", req);
   res.json({ admin: publicAdmin(updated) });
 });
 

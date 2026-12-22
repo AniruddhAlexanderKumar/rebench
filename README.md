@@ -118,7 +118,7 @@ profitability, smart low-stock alerts. No AI features (nothing here needs them).
 retention, MRR/ARR, churn, industry benchmarking (opted-in organisations only, small groups
 suppressed), product-usage and performance signals, CSV/XLSX exports and a full admin audit log.
 It has its own administrator account (provisioned from the `INTELLIGENCE_INITIAL_PASSWORD`
-deployment secret, forced password change + TOTP 2FA on first login) and is never accessible to
+deployment secret, forced password change on first login, password-only auth with emailed reset links) and is never accessible to
 tenant users. See [docs/INTELLIGENCE.md](docs/INTELLIGENCE.md).
 
 ## Tech stack
@@ -190,7 +190,7 @@ Copy `.env.example` and fill in values. Never commit real secrets.
 | `RAZORPAY_KEY_ID/SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_PLAN_ID_PRO/BUSINESS` | for billing | Test-mode keys until live activation |
 | `ALLOW_DEV_PLAN_ACTIVATION` | no | Dev/demo only — keep `false` in production |
 | `INTELLIGENCE_ADMIN_EMAIL` | no | Intelligence admin email (defaults to the authorised admin) |
-| `INTELLIGENCE_INITIAL_PASSWORD` | first setup | Secret used once to provision the Intelligence admin, who must change it + enrol 2FA at first login. Never commit a real value |
+| `INTELLIGENCE_INITIAL_PASSWORD` | first setup | Secret used once to provision the Intelligence admin, who must change it at first login. Never commit a real value |
 
 ## License
 

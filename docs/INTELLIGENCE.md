@@ -13,19 +13,23 @@ sessions are never accepted there, and Intelligence sessions carry no tenant rol
   `INTELLIGENCE_INITIAL_PASSWORD`. It is hashed (bcrypt, cost 12) at provisioning and never
   stored or shipped anywhere else. If the variable is unset and no admin exists, login returns
   `503 intelligence_not_configured`.
-- **Forced first-login flow:** change the initial password (12+ chars) → enrol TOTP 2FA
-  (authenticator secret + confirmation code) → only then is dashboard data accessible.
-  The API enforces this server-side (`403 intelligence_password_change_required` /
-  `intelligence_mfa_setup_required`), not just in the UI.
-- Subsequent logins: password → TOTP code (5-minute pending session) → full session (8 h,
-  httpOnly cookie scoped to `/api/intelligence`, `Secure` in production).
-- Brute-force defences: IP rate limiting on login/MFA endpoints, account lockout for 15 minutes
-  after 5 failed passwords, and a dedicated audit log
-  (`intelligence_audit_logs`: logins, failures, lockouts, password changes, MFA events,
+- **Forced first-login flow:** change the initial password (12+ chars) → only then is
+  dashboard data accessible. The API enforces this server-side
+  (`403 intelligence_password_change_required`), not just in the UI.
+- Subsequent logins: password → full session (8 h, httpOnly cookie scoped to
+  `/api/intelligence`, `Secure` in production). **Password-only authentication** — there is
+  no 2FA/TOTP step.
+- **Password recovery:** `POST /api/intelligence/forgot-password` sends a single-use,
+  1-hour reset link to the admin email (generic response either way, so the endpoint does
+  not reveal whether an account exists); `POST /api/intelligence/reset-password` sets the
+  new password and revokes all existing Intelligence sessions.
+- Brute-force defences: IP rate limiting on login/recovery endpoints, account lockout for
+  15 minutes after 5 failed passwords, and a dedicated audit log
+  (`intelligence_audit_logs`: logins, failures, lockouts, password changes and resets,
   dashboard views, exports). Audit records are retained for **one year**
   (`purgeExpiredIntelligenceAudit` runs at boot).
 - Production setup: set a strong unique `INTELLIGENCE_INITIAL_PASSWORD` in your hosting
-  secret manager, start the API once, complete the forced change + 2FA enrolment, then
+  secret manager, start the API once, complete the forced password change, then
   **remove the variable** from the environment.
 
 ## What the dashboard measures (genuine data only)

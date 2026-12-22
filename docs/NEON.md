@@ -49,7 +49,7 @@ In the Render web service for `apps/api`, enter:
 | `APP_URL` | `https://rebench-ak.vercel.app` |
 | `RUN_MIGRATIONS` | `true` (applies pending migrations on boot over the direct connection) |
 | `SESSION_SECRET` | long random secret |
-| `INTELLIGENCE_INITIAL_PASSWORD` | strong one-time secret to provision the Intelligence admin (then remove after first login + 2FA enrolment) |
+| `INTELLIGENCE_INITIAL_PASSWORD` | strong one-time secret to provision the Intelligence admin (then remove after first-login password change) |
 | `ALLOW_DEV_PLAN_ACTIVATION` | `false` |
 | `PORT` | provided by Render (do not hardcode) |
 

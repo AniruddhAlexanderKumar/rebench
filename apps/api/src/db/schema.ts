@@ -691,11 +691,9 @@ export const intelligenceAdmins = pgTable(
     passwordHash: text("password_hash").notNull(),
     /** Forced password change after the initial (env-provisioned) login. */
     mustChangePassword: boolean("must_change_password").notNull().default(true),
-    /** Confirmed TOTP secret (base32). Null until MFA setup completes. */
-    mfaSecret: text("mfa_secret"),
-    /** Secret generated during setup, awaiting code confirmation. */
-    mfaPendingSecret: text("mfa_pending_secret"),
-    mfaEnabled: boolean("mfa_enabled").notNull().default(false),
+    /** SHA-256 hash of the single-use password-reset token (null when none pending). */
+    passwordResetTokenHash: text("password_reset_token_hash"),
+    passwordResetExpiresAt: timestamp("password_reset_expires_at", { withTimezone: true }),
     failedAttempts: integer("failed_attempts").notNull().default(0),
     lockedUntil: timestamp("locked_until", { withTimezone: true }),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
@@ -713,8 +711,6 @@ export const intelligenceSessions = pgTable(
       .notNull()
       .references(() => intelligenceAdmins.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull(),
-    /** "full" sessions authenticate fully; "mfa_pending" only completes MFA. */
-    scope: text("scope").notNull().default("full"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
     ipAddress: text("ip_address"),
