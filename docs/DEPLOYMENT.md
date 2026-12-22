@@ -21,8 +21,11 @@ For production hosts, prefer a managed database (below) and set `DATABASE_URL` a
 - Output: `apps/web/dist`. The repo-root `vercel.json` handles SPA routing for Vercel (the Vercel
   project `rebench-ak` is configured with root directory = repo root, install `npm install`,
   build `npm run build:shared && npm run build -w @rebench/web`, output `apps/web/dist`).
-- Env: `VITE_API_URL=https://<your-api-domain>` if the API is on a different origin;
-  otherwise serve the frontend behind the same origin/proxy as the API and `/api` just works.
+- Production wiring: the **first** Vercel rewrite proxies `/api/:path*` to the Render backend
+  (`https://rebench-api.onrender.com/api/:path*`); the SPA fallback rewrite comes after it.
+  Leave `VITE_API_URL` **unset** on Vercel so the frontend uses relative same-origin `/api` calls —
+  session cookies then flow through the proxy as first-party cookies (required for the
+  `SameSite=Lax` session auth to work). Do not point `VITE_API_URL` at the Render origin directly.
 - Note: `VITE_*` values are baked in at build time.
 
 ### Backend (Render / Fly / VM / Docker)
