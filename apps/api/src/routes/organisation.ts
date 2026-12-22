@@ -36,6 +36,8 @@ const settingsSchema = z.object({
   gstin: z.string().trim().max(20).optional().nullable(),
   taxRateBps: z.number().int().min(0).max(10000).optional(),
   currency: z.string().trim().min(3).max(3).optional(),
+  /** Consent for anonymised industry benchmarking in Rebench Intelligence. */
+  analyticsOptIn: z.boolean().optional(),
 });
 
 organisationRouter.get("/settings", requirePermission("org:settings"), async (req: Request, res: Response) => {
@@ -47,11 +49,40 @@ organisationRouter.get("/settings", requirePermission("org:settings"), async (re
 
 organisationRouter.patch("/settings", requirePermission("org:settings"), validateBody(settingsSchema), async (req: Request, res: Response) => {
   const body = req.body as z.infer<typeof settingsSchema>;
+  const { analyticsOptIn, ...rest } = body;
+  const updates: Record<string, unknown> = { ...rest, updatedAt: new Date() };
+  if (analyticsOptIn !== undefined) {
+    updates.analyticsOptIn = analyticsOptIn;
+    if (analyticsOptIn) {
+      updates.analyticsOptedInAt = new Date();
+      updates.analyticsOptedOutAt = null;
+    } else {
+      updates.analyticsOptedOutAt = new Date();
+    }
+  }
   const [row] = await getDb().update(organisations)
-    .set({ ...body, updatedAt: new Date() })
+    .set(updates)
     .where(eq(organisations.id, req.auth!.organisationId)).returning();
   await logAudit({ organisationId: row.id, userId: req.auth!.userId, action: "organisation.settings_updated", entityType: "organisation", entityId: row.id, ipAddress: req.ip ?? null });
   res.json({ organisation: row });
+});
+
+/**
+ * Withdraw analytics consent and delete this organisation's contributions
+ * from future benchmarking. Intelligence aggregates are computed live from
+ * source records, so exclusion is effective immediately; already-generated
+ * aggregate exports contain no organisation-level data.
+ */
+organisationRouter.post("/analytics/withdraw", requirePermission("org:settings"), async (req: Request, res: Response) => {
+  const [row] = await getDb().update(organisations)
+    .set({ analyticsOptIn: false, analyticsOptedOutAt: new Date(), updatedAt: new Date() })
+    .where(eq(organisations.id, req.auth!.organisationId)).returning();
+  await logAudit({ organisationId: row.id, userId: req.auth!.userId, action: "organisation.analytics_withdrawn", entityType: "organisation", entityId: row.id, ipAddress: req.ip ?? null });
+  res.json({
+    ok: true,
+    analyticsOptIn: false,
+    message: "Withdrawn. This organisation is excluded from all future anonymised benchmarking aggregates with immediate effect.",
+  });
 });
 
 // ── Branches (Business plan feature) ─────────────────────────────────────────

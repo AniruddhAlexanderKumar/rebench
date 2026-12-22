@@ -3,6 +3,7 @@ import { createApp } from "./app.js";
 import { closeDb } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getEnv } from "./env.js";
+import { ensureIntelligenceAdmin, purgeExpiredIntelligenceAudit } from "./lib/intelligence.js";
 
 async function main(): Promise<void> {
   const env = getEnv();

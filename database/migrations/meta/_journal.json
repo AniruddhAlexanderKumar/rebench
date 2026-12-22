@@ -8,6 +8,13 @@
       "when": 1797944280952,
       "tag": "0000_opposite_jack_power",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797945905779,
+      "tag": "0001_mysterious_loki",
+      "breakpoints": true
     }
   ]
 }

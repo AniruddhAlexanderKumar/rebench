@@ -20,6 +20,8 @@ export const registerSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string().min(8).max(200),
   phone: z.string().trim().max(30).optional(),
+  /** Optional consent to contribute anonymised data to industry benchmarking. */
+  analyticsOptIn: z.boolean().optional(),
 });
 export const loginSchema = z.object({
   email: z.string().trim().email(),
@@ -98,6 +100,8 @@ authRouter.post("/register", validateBody(registerSchema), async (req: Request, 
         name: body.businessName,
         email: body.email.toLowerCase(),
         phone: body.phone ?? null,
+        analyticsOptIn: body.analyticsOptIn ?? false,
+        analyticsOptedInAt: body.analyticsOptIn ? new Date() : null,
       })
       .returning();
     await tx.insert(branches).values({ organisationId: org.id, name: "Main branch", isDefault: true });

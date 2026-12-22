@@ -24,6 +24,9 @@ export default defineConfig({
       WEB_ORIGIN: "http://localhost:5173",
       APP_URL: "http://localhost:5173",
       COOKIE_SECURE: "false",
+      // Dummy test-only credentials for Rebench Intelligence provisioning.
+      INTELLIGENCE_ADMIN_EMAIL: "kaniruddh14962@gmail.com",
+      INTELLIGENCE_INITIAL_PASSWORD: "intelligence-test-initial-123",
     },
   },
 });

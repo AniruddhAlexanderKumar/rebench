@@ -6,12 +6,14 @@ import { sql } from "drizzle-orm";
 import { getDb } from "./db/client.js";
 import { getEnv } from "./env.js";
 import { errorHandler, notFound } from "./lib/errors.js";
+import { metricsMiddleware } from "./lib/metrics.js";
 import { authRouter } from "./routes/auth.js";
 import { billingRouter, handleRazorpayWebhook } from "./routes/billing.js";
 import { customersRouter, devicesRouter } from "./routes/customers.js";
 import { dashboardRouter } from "./routes/dashboard.js";
 import { employeesRouter } from "./routes/employees.js";
 import { inventoryRouter } from "./routes/inventory.js";
+import { intelligenceRouter } from "./routes/intelligence.js";
 import { invoicesRouter, paymentsRouter } from "./routes/invoices.js";
 import { notificationsRouter } from "./routes/notifications.js";
 import { organisationRouter } from "./routes/organisation.js";
@@ -46,6 +48,7 @@ export function createApp(): Express {
   );
 
   app.use(express.json({ limit: "2mb" }));
+  app.use(metricsMiddleware);
 
   const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -82,6 +85,8 @@ export function createApp(): Express {
   app.use("/api/organisation", organisationRouter);
   app.use("/api/public", publicRouter);
   app.use("/api/notifications", notificationsRouter);
+  // Private platform-admin area — separate auth, never accessible to tenant users.
+  app.use("/api/intelligence", intelligenceRouter);
 
   app.use("/api", (_req, _res, next) => next(notFound("API route not found")));
   app.use(errorHandler);

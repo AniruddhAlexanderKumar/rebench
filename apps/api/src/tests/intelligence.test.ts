@@ -1,0 +1,183 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import supertest from "supertest";
+import { app, registerBusiness, resetDb, uniqueEmail } from "./helpers.js";
+import { closeDb } from "../db/client.js";
+import { totpCode } from "../lib/totp.js";
+
+/**
+ * Rebench Intelligence admin tests. The admin is provisioned from the
+ * INTELLIGENCE_INITIAL_PASSWORD test env var (see vitest.config.ts) and must
+ * change password + enrol TOTP before any dashboard data is served.
+ * Tests in this file run sequentially against shared admin state.
+ */
+const ADMIN_EMAIL = "kaniruddh14962@gmail.com";
+const INITIAL_PASSWORD = "intelligence-test-initial-123";
+const NEW_PASSWORD = "intelligence-test-new-password-123";
+
+type Agent = ReturnType<typeof supertest.agent>;
+let readyAgent: Agent;
+let mfaSecret = "";
+
+function rangeQuery(): string {
+  const to = new Date();
+  const from = new Date(to.getTime() - 7 * 24 * 60 * 60 * 1000);
+  return `from=${from.toISOString()}&to=${to.toISOString()}`;
+}
+
+beforeAll(async () => {
+  await resetDb();
+});
+
+afterAll(async () => {
+  await closeDb();
+});
+
+describe("rebench intelligence", () => {
+  it("rejects unauthenticated access and wrong credentials", async () => {
+    const agent = supertest.agent(app);
+    expect((await agent.get("/api/intelligence/me")).status).toBe(401);
+    expect((await agent.get(`/api/intelligence/dashboard?${rangeQuery()}`)).status).toBe(401);
+
+    const wrongEmail = await agent.post("/api/intelligence/login").send({ email: "nobody@example.com", password: "whatever123" });
+    expect(wrongEmail.status).toBe(401);
+
+    const wrongPassword = await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: "not-the-password" });
+    expect(wrongPassword.status).toBe(401);
+  });
+
+  it("provisions from env and forces password change + MFA enrolment before data access", async () => {
+    const agent = supertest.agent(app);
+    const login = await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: INITIAL_PASSWORD });
+    expect(login.status).toBe(200);
+    expect(login.body.admin.mustChangePassword).toBe(true);
+    expect(login.body.admin.mfaEnabled).toBe(false);
+
+    const blocked1 = await agent.get(`/api/intelligence/dashboard?${rangeQuery()}`);
+    expect(blocked1.status).toBe(403);
+    expect(blocked1.body.error.code).toBe("intelligence_password_change_required");
+
+    expect((await agent.post("/api/intelligence/mfa/setup").send({})).status).toBe(403);
+
+    const badChange = await agent
+      .post("/api/intelligence/change-password")
+      .send({ currentPassword: "wrong", newPassword: NEW_PASSWORD });
+    expect(badChange.status).toBe(401);
+
+    const changed = await agent
+      .post("/api/intelligence/change-password")
+      .send({ currentPassword: INITIAL_PASSWORD, newPassword: NEW_PASSWORD });
+    expect(changed.status).toBe(200);
+    expect(changed.body.admin.mustChangePassword).toBe(false);
+
+    const blocked2 = await agent.get(`/api/intelligence/dashboard?${rangeQuery()}`);
+    expect(blocked2.status).toBe(403);
+    expect(blocked2.body.error.code).toBe("intelligence_mfa_setup_required");
+
+    const setup = await agent.post("/api/intelligence/mfa/setup").send({});
+    expect(setup.status).toBe(200);
+    mfaSecret = setup.body.secret as string;
+    expect(String(setup.body.otpauthUrl)).toContain("otpauth://totp/");
+
+    const badCode = await agent.post("/api/intelligence/mfa/verify-setup").send({ code: "000000" });
+    expect(badCode.status).toBe(401);
+
+    const verified = await agent.post("/api/intelligence/mfa/verify-setup").send({ code: totpCode(mfaSecret) });
+    expect(verified.status).toBe(200);
+    expect(verified.body.admin.mfaEnabled).toBe(true);
+    expect(verified.body.admin.ready).toBe(true);
+
+    readyAgent = agent;
+    const dash = await agent.get(`/api/intelligence/dashboard?${rangeQuery()}`);
+    expect(dash.status).toBe(200);
+    expect(typeof dash.body.platform.totalUsers).toBe("number");
+    expect(typeof dash.body.commercial.mrrCents).toBe("number");
+    expect(dash.body.privacy.suppressionThreshold).toBe(5);
+    // No opted-in organisations in this fresh DB → industry stays an honest empty state.
+    expect(dash.body.industry.status).toBe("insufficient_opted_in_organisations");
+    expect(dash.body.product.feedback.collected).toBe(false);
+  });
+
+  it("requires TOTP on subsequent logins", async () => {
+    const agent = supertest.agent(app);
+    const login = await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: NEW_PASSWORD });
+    expect(login.status).toBe(200);
+    expect(login.body.requiresMfa).toBe(true);
+    expect(typeof login.body.preAuthToken).toBe("string");
+
+    // The pending token alone must not unlock data endpoints.
+    expect((await agent.get(`/api/intelligence/dashboard?${rangeQuery()}`)).status).toBe(401);
+
+    const bad = await agent.post("/api/intelligence/mfa/verify").send({ preAuthToken: login.body.preAuthToken, code: "000000" });
+    expect(bad.status).toBe(401);
+
+    const good = await agent.post("/api/intelligence/mfa/verify").send({ preAuthToken: login.body.preAuthToken, code: totpCode(mfaSecret) });
+    expect(good.status).toBe(200);
+    expect(good.body.admin.ready).toBe(true);
+    expect((await agent.get(`/api/intelligence/dashboard?${rangeQuery()}`)).status).toBe(200);
+
+    readyAgent = agent;
+  });
+
+  it("keeps tenant users and intelligence sessions fully separate", async () => {
+    const business = await registerBusiness("tenant-check");
+
+    // Tenant cookie → Intelligence API: rejected.
+    expect((await business.agent.get("/api/intelligence/me")).status).toBe(401);
+    expect((await business.agent.get(`/api/intelligence/dashboard?${rangeQuery()}`)).status).toBe(401);
+    expect((await business.agent.get(`/api/intelligence/export?${rangeQuery()}&format=csv`)).status).toBe(401);
+
+    // Intelligence cookie → tenant API: rejected.
+    expect((await readyAgent.get("/api/auth/me")).status).toBe(401);
+    expect((await readyAgent.get("/api/tickets")).status).toBe(401);
+  });
+
+  it("stores analytics consent at registration and withdraws it immediately", async () => {
+    const agent = supertest.agent(app);
+    const email = uniqueEmail("optin-shop");
+    const reg = await agent.post("/api/auth/register").send({
+      businessName: "Opt In Repairs",
+      ownerName: "Opt In Owner",
+      email,
+      password: "password123",
+      analyticsOptIn: true,
+    });
+    expect(reg.status).toBe(201);
+
+    const settings1 = await agent.get("/api/organisation/settings");
+    expect(settings1.body.organisation.analyticsOptIn).toBe(true);
+
+    const withdraw = await agent.post("/api/organisation/analytics/withdraw").send({});
+    expect(withdraw.status).toBe(200);
+    expect(withdraw.body.analyticsOptIn).toBe(false);
+
+    const settings2 = await agent.get("/api/organisation/settings");
+    expect(settings2.body.organisation.analyticsOptIn).toBe(false);
+  });
+
+  it("exports aggregated CSV/XLSX with no identifiers", async () => {
+    const csv = await readyAgent.get(`/api/intelligence/export?${rangeQuery()}&format=csv&report=industry`);
+    expect(csv.status).toBe(200);
+    expect(csv.headers["content-type"]).toContain("text/csv");
+    const text = String(csv.text ?? "");
+    expect(text).toContain("Insufficient opted-in organisations");
+    // No personal or business identifiers may appear in exports.
+    expect(text).not.toContain("@example.com");
+    expect(text).not.toContain("Opt In Repairs");
+    expect(text).not.toContain("kaniruddh14962");
+
+    const xlsx = await readyAgent.get(`/api/intelligence/export?${rangeQuery()}&format=xlsx&report=full`);
+    expect(xlsx.status).toBe(200);
+    expect(xlsx.headers["content-type"]).toContain("spreadsheetml");
+  });
+
+  it("locks the admin account after repeated failed logins", async () => {
+    const agent = supertest.agent(app);
+    for (let i = 0; i < 5; i++) {
+      const res = await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: "wrong-password" });
+      expect(res.status).toBe(401);
+    }
+    const locked = await agent.post("/api/intelligence/login").send({ email: ADMIN_EMAIL, password: NEW_PASSWORD });
+    expect(locked.status).toBe(429);
+    expect(locked.body.error.code).toBe("intelligence_locked");
+  });
+});

@@ -130,6 +130,14 @@ export const organisations = pgTable("organisations", {
   quoteSeq: integer("quote_seq").notNull().default(0),
   invoiceSeq: integer("invoice_seq").notNull().default(0),
   deletionRequestedAt: timestamp("deletion_requested_at", { withTimezone: true }),
+  /**
+   * Privacy-preserving analytics consent. Industry benchmarking aggregates in
+   * Rebench Intelligence only include organisations that explicitly opt in.
+   * Opting out takes effect immediately because aggregates are recomputed live.
+   */
+  analyticsOptIn: boolean("analytics_opt_in").notNull().default(false),
+  analyticsOptedInAt: timestamp("analytics_opted_in_at", { withTimezone: true }),
+  analyticsOptedOutAt: timestamp("analytics_opted_out_at", { withTimezone: true }),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -669,4 +677,67 @@ export const subscriptionPayments = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("subscription_payments_org_idx").on(t.organisationId)],
+);
+
+// ── Rebench Intelligence (dedicated platform-admin area) ─────────────────────
+// Deliberately separate from tenant `users`: a normal Rebench account can
+// never authenticate here, and an Intelligence session carries no tenant role.
+
+export const intelligenceAdmins = pgTable(
+  "intelligence_admins",
+  {
+    id: id(),
+    email: text("email").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    /** Forced password change after the initial (env-provisioned) login. */
+    mustChangePassword: boolean("must_change_password").notNull().default(true),
+    /** Confirmed TOTP secret (base32). Null until MFA setup completes. */
+    mfaSecret: text("mfa_secret"),
+    /** Secret generated during setup, awaiting code confirmation. */
+    mfaPendingSecret: text("mfa_pending_secret"),
+    mfaEnabled: boolean("mfa_enabled").notNull().default(false),
+    failedAttempts: integer("failed_attempts").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("intelligence_admins_email_unique").on(t.email)],
+);
+
+export const intelligenceSessions = pgTable(
+  "intelligence_sessions",
+  {
+    id: id(),
+    adminId: uuid("admin_id")
+      .notNull()
+      .references(() => intelligenceAdmins.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    /** "full" sessions authenticate fully; "mfa_pending" only completes MFA. */
+    scope: text("scope").notNull().default("full"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("intelligence_sessions_token_hash_unique").on(t.tokenHash),
+    index("intelligence_sessions_admin_idx").on(t.adminId),
+  ],
+);
+
+export const intelligenceAuditLogs = pgTable(
+  "intelligence_audit_logs",
+  {
+    id: id(),
+    /** Nullable so failed logins for unknown addresses can still be recorded. */
+    adminId: uuid("admin_id").references(() => intelligenceAdmins.id, { onDelete: "set null" }),
+    action: text("action").notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    metadata: jsonb("metadata"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("intelligence_audit_created_idx").on(t.createdAt)],
 );
