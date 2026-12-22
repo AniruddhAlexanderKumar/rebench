@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: rebench
+          POSTGRES_PASSWORD: rebench
+          POSTGRES_DB: rebench_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rebench -d rebench_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://rebench:rebench@127.0.0.1:5432/rebench_test
+      ALLOW_DEV_PLAN_ACTIVATION: "true"
+      RAZORPAY_WEBHOOK_SECRET: ci_webhook_secret
+      SESSION_SECRET: ci-session-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install (all workspaces)
+        run: npm install
+      - name: Build shared package
+        run: npm run build:shared
+      - name: Typecheck (shared, api, web)
+        run: |
+          npm run typecheck -w @rebench/shared
+          npm run typecheck -w @rebench/api
+          npm run typecheck -w @rebench/web
+      - name: Unit tests (shared)
+        run: npm run test -w @rebench/shared -- --run
+      - name: API tests (smoke + integration, real PostgreSQL)
+        run: npm run test -w @rebench/api -- --run
+      - name: Web production build
+        run: npm run build -w @rebench/web
