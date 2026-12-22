@@ -12,15 +12,18 @@ function BarChart({ data, format }: { data: Array<{ label: string; value: number
   if (!data.length) return <p className="py-6 text-center text-sm text-slate-400">No data in this range yet.</p>;
   return (
     <div className="flex h-40 items-stretch gap-1.5" role="img" aria-label="Bar chart">
-      {data.map((d) => (
-        <div key={d.label} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${d.label}: ${format(d.value)}`}>
-          <div
-            className="w-full rounded-t-md bg-brand-600/90 transition-all"
-            style={{ height: `${Math.max(3, (d.value / max) * 100)}%` }}
-          />
-          <span className="w-full truncate text-center text-[10px] text-slate-400">{d.label}</span>
-        </div>
-      ))}
+      {data.map((d, idx) => {
+        const showLabel = data.length <= 14 || idx % 7 === 0 || idx === data.length - 1;
+        return (
+          <div key={`${d.label}-${idx}`} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${d.label}: ${format(d.value)}`}>
+            <div
+              className={cn("w-full rounded-t-md transition-all", d.value > 0 ? "bg-brand-600/90" : "bg-transparent")}
+              style={{ height: d.value > 0 ? `${Math.max(4, (d.value / max) * 100)}%` : "0%" }}
+            />
+            <span className="w-full truncate text-center text-[10px] text-slate-400">{showLabel ? d.label : "\u00A0"}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -28,6 +31,19 @@ function BarChart({ data, format }: { data: Array<{ label: string; value: number
 export function OverviewPage() {
   const [days, setDays] = useState(30);
   const { data, error, loading } = useDashboard(days);
+
+  // The API returns only days that had payments; expand to the full selected
+  // range so zero-revenue days render as empty columns instead of the single
+  // revenue day stretching across the whole chart.
+  const revenueByDay = new Map((data?.revenueByDay ?? []).map((d) => [d.day.slice(0, 10), d.revenueCents]));
+  const endRaw = data?.range.to?.slice(0, 10);
+  const end = endRaw && !Number.isNaN(Date.parse(`${endRaw}T00:00:00Z`)) ? new Date(`${endRaw}T00:00:00Z`) : new Date();
+  const revenueSeries = Array.from({ length: days }, (_, i) => {
+    const dt = new Date(end);
+    dt.setUTCDate(end.getUTCDate() - (days - 1 - i));
+    const day = dt.toISOString().slice(0, 10);
+    return { label: day.slice(5), value: revenueByDay.get(day) ?? 0 };
+  });
 
   return (
     <div>
@@ -76,7 +92,7 @@ export function OverviewPage() {
                 <span className="flex items-center gap-1 text-xs text-slate-400"><IndianRupee className="h-3.5 w-3.5" aria-hidden /> payments received</span>
               </div>
               <BarChart
-                data={data.revenueByDay.map((d) => ({ label: d.day.slice(5), value: d.revenueCents }))}
+                data={revenueSeries}
                 format={(n) => formatINR(n)}
               />
             </Card>
